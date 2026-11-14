@@ -17,7 +17,7 @@ async def test_structured_workflow_and_mapped_leads_survive_without_importing_pr
             return SimpleNamespace(sources=[
                 LocatedSource(url="https://forum.example/thread", tier=SourceTier.BUYER_VOICE),
                 *[LocatedSource(url=f"https://other.example/post-{i}") for i in range(10)],
-            ])
+            ], queries=[])
 
     session = Session()
     segment = AudienceSegment(

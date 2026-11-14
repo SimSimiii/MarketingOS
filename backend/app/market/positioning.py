@@ -124,6 +124,9 @@ class PositioningMap(BaseModel):
     rivals_with_proof: int = 0
     rivals_profiled: int = 0
     we_have_proof: bool = False
+    #: Competitors on the list whose site could not be read. Named, because
+    #: "4 competitor(s) read" hid that the category leader was not one of them.
+    rivals_unread: list[str] = Field(default_factory=list)
     #: Capture limitations and research questions.
     notes: list[str] = Field(default_factory=list)
 
@@ -163,7 +166,10 @@ class PositioningMap(BaseModel):
         unmatched = len(self.open_ground)
         documented = sum(row.comparison_status == "documented_difference" for row in self.readings)
         return (
-            f"{self.rivals_profiled} competitor(s) read - "
+            f"{self.rivals_profiled} competitor(s) read"
+            + (f" ({len(self.rivals_unread)} could not be read and are missing from this comparison: "
+               + ", ".join(self.rivals_unread[:6]) + ")" if self.rivals_unread else "")
+            + " - "
             + f"{documented} documented difference(s); {unmatched} unmatched captured proposition(s) "
             "need verification, not an exclusivity conclusion"
             + (
@@ -395,6 +401,7 @@ def build(
         rivals_with_proof=sum(1 for rival in profiled if rival.proof_shown),
         rivals_profiled=len(profiled),
         we_have_proof=we_have_proof,
+        rivals_unread=[rival.name for rival in rivals if not rival.verified],
     )
 
 

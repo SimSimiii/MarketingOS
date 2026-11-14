@@ -359,7 +359,7 @@ async def test_successful_background_refresh_appends_versions(monkeypatch) -> No
     engine, brand_id = database()
 
     class SuccessfulResearcher:
-        def __init__(self, _session) -> None:
+        def __init__(self, _session, **_kwargs) -> None:
             pass
 
         async def research(self, chosen, *, on_progress=None) -> AudienceResearch:
@@ -395,7 +395,7 @@ async def test_total_fetch_failure_persists_nothing(monkeypatch) -> None:
     engine, brand_id = database()
 
     class FailingResearcher:
-        def __init__(self, _session) -> None:
+        def __init__(self, _session, **_kwargs) -> None:
             pass
 
         async def research(self, _chosen, *, on_progress=None):

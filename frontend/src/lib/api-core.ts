@@ -602,6 +602,11 @@ export function createApi(auth: AuthSource) {
       return `${API_URL}/market/${brandId}/prospects.csv${suffix}`;
     },
 
+    /** The whole analysis as one Markdown file: who to target first, what
+     * buyers say with their sources, and the competitors read. A plain link
+     * for the same reason as the CSV above. */
+    marketReportUrl: (brandId: string) => `${API_URL}/market/${brandId}/report.md`,
+
     listRadar: (brandId: string, limit = 50) =>
       request<RadarEvent[]>(`/market/${brandId}/radar?limit=${limit}`),
     listEmailAnalyses: (brandId: string) => request<EmailAnalysis[]>(`/market/${brandId}/email-analyses`),

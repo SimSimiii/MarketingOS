@@ -48,6 +48,7 @@ from app.market.audience_research import (
     FixedURLFetcher,
     research_from_map,
 )
+from app.market.buyer_voice import default_collector
 from app.market.capabilities import (
     CapabilityProfileDraft,
     CapabilityState,
@@ -1271,6 +1272,7 @@ async def _run_audience_research(
                     _session_for(provider, brand_id, status,
                                  overrides={"audience_researcher": model} if model else None, compact=compact),
                     **({"fetcher": FixedURLFetcher(max_urls=4)} if compact else {}),
+                    collector=default_collector(),
                 ).research(found, on_progress=status.say, **({"compact": True} if compact else {}))
             row = store.save_research(brand_id, research, store.latest_map_row(brand_id))
             status.state = "done"

@@ -62,6 +62,13 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:3000"
 
+    #: Application-only credentials for Reddit's official API, used by
+    #: audience research to read public threads (app.market.buyer_voice).
+    #: Reddit refuses an anonymous search, so the venue is skipped when
+    #: either value is empty.
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+
     # ── Authentication ───────────────────────────────────────────────────────
     #: Signs access and refresh tokens. The default is a marker, not a secret:
     #: `get_settings` refuses to start a production process still carrying it.

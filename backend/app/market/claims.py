@@ -142,6 +142,15 @@ _STOPWORDS = frozenset(
         "built", "start", "started", "starting", "ship", "ships", "shipping",
         "best", "better", "great", "good", "easy", "easily", "simple", "simply",
         "fast", "faster", "quick", "quickly", "powerful", "modern", "leading",
+        # Function and filler words measured in a real scan's "shared category
+        # vocabulary": a reader was told the category's language was "like,
+        # via, full, required, available, average".
+        "like", "via", "full", "fully", "required", "require", "requires", "available",
+        "average", "per", "between", "both", "either", "where", "which", "these", "those",
+        "should", "could", "would", "may", "might", "must", "does", "too", "very", "well",
+        "through", "during", "until", "upon", "since", "yet", "once", "many", "few",
+        "less", "least", "able", "etc", "including", "include", "includes", "included",
+        "based",
     }
 )
 

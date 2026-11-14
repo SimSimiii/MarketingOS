@@ -760,6 +760,36 @@ def export_prospects(
     )
 
 
+@router.get("/{brand_id}/report.md")
+def export_report(brand_id: UUID, session: SessionDep) -> Response:
+    """The whole analysis as one Markdown document.
+
+    The findings live on four tabs written for somebody inspecting the
+    pipeline. Whoever paid for the analysis has to show it to a colleague, and
+    a file is how that happens. Stored findings only: nothing is recomputed,
+    fetched or sent to a model to produce it.
+    """
+    from app.market.report import render_report
+
+    brand = _brand(session, brand_id)
+    service = MarketService(session)
+    researches = []
+    for row in service.store.latest_researches(brand_id):
+        # `latest_research` withholds research whose audience has changed since.
+        found = service.store.latest_research(brand_id, str(row.payload.get("audience_name", "")))
+        if found is not None:
+            researches.append(found[1])
+    content = render_report(
+        brand.name, service.artifacts_for(brand_id), service.snapshot(brand_id),
+        service.demand(brand_id), researches,
+    )
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="market-analysis-{brand_id}.md"'},
+    )
+
+
 # -------------------------------------------------------------------- proof
 
 

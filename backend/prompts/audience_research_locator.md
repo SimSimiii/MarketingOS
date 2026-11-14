@@ -31,6 +31,19 @@ For every source return its exact URL, a short reason, the expected tier, and th
 when useful. Search for Tier 1 first, then Tier 2. Tier 3 is useful mainly when it points to a
 better primary source.
 
+# Community search phrases
+
+Also return up to 4 `queries`. Python runs each one against the search APIs of public
+communities (discussion forums) and reads the matching threads itself, so these reach
+firsthand voices on venues that refuse a page fetch.
+
+- Write each query as 2 to 4 plain words that a member of this audience would use when
+  describing the workflow, naming the tool or method they use today, or complaining about it.
+  Every word must match, so a long query finds nothing.
+- Vary them: one on the workflow, one on the incumbent tool or method, one on the role or
+  trade. Use the audience's vocabulary, not a marketer's.
+- No URLs, no quotation marks, no search operators, no site names.
+
 # Rules
 
 - This call locates URLs only. Search snippets are never evidence and no snippet claim will

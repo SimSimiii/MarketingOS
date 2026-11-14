@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
-import { Crosshair, Users, ShieldCheck, Radar, Swords, RefreshCw, ScanSearch } from "lucide-react";
+import { Crosshair, Download, Users, ShieldCheck, Radar, Swords, RefreshCw, ScanSearch } from "lucide-react";
 import { BrandDisclosure, BrandSectionHeader } from "../../brand-ui";
 
 import { AudiencePanel } from "./audience-panel";
@@ -170,7 +170,11 @@ export function MarketView({
   return (
     <div className="space-y-5">
       <BrandSectionHeader title="Market intelligence" description="Understand your buyers, track competitors and find the evidence that sets you apart." actions={
-        <Button variant="outline" size="sm" disabled={refreshing} onClick={refreshStatus}><RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} />{refreshing ? "Refreshing…" : "Refresh results"}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* An href rather than a fetch: the report is a file, and the browser already knows how to save one. */}
+          <a href={api.marketReportUrl(brand.id)} title="Who to target first, what buyers say with their sources, and the competitors read" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-white/[0.04]"><Download className="size-4" />Download report</a>
+          <Button variant="outline" size="sm" disabled={refreshing} onClick={refreshStatus}><RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} />{refreshing ? "Refreshing…" : "Refresh results"}</Button>
+        </div>
       } />
       <Tabs value={activeTab} onValueChange={changeTab} className="gap-5">
         <TabsList aria-label="Market sections" className="market-section-tabs grid w-full grid-cols-2 gap-1.5 rounded-2xl bg-black/25 p-1.5 shadow-[inset_0_1px_2px_0_oklch(0_0_0/30%)] ring-1 ring-white/[0.06] sm:grid-cols-3 xl:grid-cols-5">

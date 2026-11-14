@@ -258,6 +258,10 @@ class MapAssessment(BaseModel):
     evidence: list[MapEvidence] = Field(default_factory=list)
 
 
+def buyer_quotes(segment: "AudienceSegment") -> int:
+    return len({item.quote.casefold().strip() for item in segment.assessment.evidence if item.kind == "need"})
+
+
 def _normalised(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
 
@@ -684,10 +688,29 @@ class DemandMap(BaseModel):
         order = {"explore_first": 0, "review_first": 1, "hypothesis": 2, "incompatible": 3}
         research = {Researchability.HIGH: 0, Researchability.MEDIUM: 1,
                     Researchability.LOW: 2, Researchability.UNRESEARCHABLE: 3}
+        strength = {"supported": 0, "limited": 1, "absent": 2}
+        # Within one priority the order used to be map order, so seven
+        # hypotheses came back in whatever order the cartographer wrote them
+        # and "the first audience" meant nothing. The evidence already
+        # gathered breaks the tie: more independent buyer quotations, then a
+        # verified place to reach them, then how researchable the rest is.
         return sorted(self.segments, key=lambda segment: (
             order[segment.assessment.priority],
+            strength[segment.assessment.evidence_strength],
+            -buyer_quotes(segment),
+            segment.assessment.findability != "verified",
             research[self.admission_for(segment).researchability],
         ))
+
+    @property
+    def recommended(self) -> "AudienceSegment | None":
+        """The audience to work on next. Always one when any is compatible.
+
+        A map that ends on "0 worth exploring first" leaves the reader exactly
+        where they started. Choosing where to look next is not a claim that
+        the audience will buy, and `summary` says which of the two it is.
+        """
+        return next((item for item in self.ranked if item.assessment.priority != "incompatible"), None)
 
     def admission_for(self, segment: AudienceSegment, *, allow_topic_research: bool = False) -> AudienceAdmission:
         """Admission in map order, so only later duplicates are rejected."""
@@ -750,8 +773,27 @@ class DemandMap(BaseModel):
         supported = sum(s.assessment.priority == "explore_first" for s in self.segments)
         return (
             f"{len(self.segments)} audience(s) mapped; {supported} worth exploring first. "
-            "Commercial priority is a hypothesis, not a response-rate forecast."
+            + self._next_step()
+            + "Commercial priority is a hypothesis, not a response-rate forecast."
         )
+
+    def _next_step(self) -> str:
+        chosen = self.recommended
+        if chosen is None:
+            return ""
+        assessment = chosen.assessment
+        quotes = buyer_quotes(chosen)
+        if assessment.priority == "explore_first":
+            basis = "buyers describe this need on more than one site and a place to reach them is verified"
+        elif assessment.priority == "review_first":
+            basis = "its buyer evidence is the strongest, but read the contrary source before committing"
+        elif quotes:
+            basis = (f"it has the most buyer evidence so far ({quotes} quotation(s), one site); "
+                     "research it to confirm before writing")
+        else:
+            basis = ("no audience has buyer evidence yet and this is the most researchable; "
+                     "research it before writing to it")
+        return f"Start with: {chosen.name} - {basis}. "
 
     def render_for_strategy(self, chosen: str = "") -> str:
         """The map, for the one role that decides who the campaign is written to.

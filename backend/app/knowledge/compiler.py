@@ -69,6 +69,23 @@ _VOICE_DIGEST_CHARS = 20_000
 #: uploaded documents is well inside it. Whatever it cuts off is reported.
 _EVIDENCE_TOTAL_CHARS = 240_000
 
+#: Ceiling on what the evidence pass reads from any *one* source when the
+#: corpus has several. Four readings.
+#:
+#: Measured on a first-use run from a homepage: a changelog was 74% of the
+#: nine crawled pages, the pass made 17 deep readings, produced 1,511 facts
+#: and the run hit its deadline with no email. One long page should not be
+#: able to buy most of a compile. A changelog or blog index is newest-first,
+#: so the part kept is the part still true. A corpus that *is* one document -
+#: an uploaded handbook - keeps the whole total, and what the bound cuts off
+#: is reported like any other unread material.
+_EVIDENCE_DOCUMENT_CHARS = 56_000
+
+#: Above this many facts the audience pass reads a ranked, one-line-per-fact
+#: view of the ledger instead of the full provenance of every entry. The same
+#: run sent that pass an 886,632-character prompt.
+_AUDIENCE_EVIDENCE_CAP = 120
+
 #: Evidence readings in flight at once. The same order of concurrency the loop
 #: already runs elsewhere - a bake-off reads four candidates by three personas
 #: at the same time - so this is not new pressure on the CLI, and it turns the
@@ -400,7 +417,10 @@ class KnowledgeCompiler:
             variables={
                 "business": profile.business.render(),
                 "offer": profile.offer.render(),
-                "evidence": ledger.render(),
+                "evidence": (
+                    ledger.render() if len(ledger.entries) <= _AUDIENCE_EVIDENCE_CAP
+                    else ledger.slice_for([], cap=_AUDIENCE_EVIDENCE_CAP).render_compact()
+                ),
                 "material": corpus.digest(_AUDIENCE_DIGEST_CHARS),
             },
             task=(
@@ -675,9 +695,15 @@ def _readings(corpus: SourceCorpus, budget: int, total: int, *, balanced: bool =
 
         documents.sort(key=priority)
     candidates = []
+    share = _EVIDENCE_DOCUMENT_CHARS if len(documents) > 1 else total
     for document in documents:
         pieces = _split(document.content, budget)
+        taken = 0
         for index, piece in enumerate(pieces, start=1):
+            if taken and taken + len(piece) > share:
+                unread += sum(len(rest) for rest in pieces[index - 1:])
+                break
+            taken += len(piece)
             candidates.append(_Reading(document=document, text=piece, part=index, parts=len(pieces)))
     if balanced:
         # Read the first section of each source before another long section

@@ -16,6 +16,7 @@ import socket
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from enum import IntEnum, StrEnum
+from typing import TYPE_CHECKING
 from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -31,6 +32,9 @@ from app.knowledge.corpus import fold
 from app.market.demand import AudienceSegment, audience_fingerprint
 from app.market.qualification import AudienceDefinition
 from app.runtime.model_session import ModelSession
+
+if TYPE_CHECKING:
+    from app.market.buyer_voice import BuyerVoiceCollector
 
 logger = logging.getLogger("marketingos.market")
 
@@ -83,6 +87,9 @@ class LocatedSource(BaseModel):
 
 class _LocatedSources(BaseModel):
     sources: list[LocatedSource] = Field(default_factory=list)
+    #: Search phrases for community venues (app.market.buyer_voice). Leads
+    #: like the URLs above: nothing in them is evidence.
+    queries: list[str] = Field(default_factory=list)
 
 
 class FetchedSource(BaseModel):
@@ -406,10 +413,15 @@ class AudienceResearcher:
     """Locate, fetch, synthesize, and verify one admitted audience."""
 
     def __init__(
-        self, session: ModelSession, fetcher: FixedURLFetcher | None = None
+        self, session: ModelSession, fetcher: FixedURLFetcher | None = None,
+        collector: "BuyerVoiceCollector | None" = None,
     ) -> None:
         self._session = session
         self._fetcher = fetcher or FixedURLFetcher()
+        # Optional on purpose: without one the pass is exactly the located
+        # URLs, which is what every scripted test of this class exercises.
+        self._collector = collector
+        self._queries: list[str] = []
 
     async def research(
         self,
@@ -420,10 +432,26 @@ class AudienceResearcher:
     ) -> AudienceResearch:
         progress = on_progress or (lambda _message: None)
         progress("Locating first-party audience voices and behavioural sources")
+        self._queries = []
         located = await self.locate(segment, **({"compact": True} if compact else {}))
+        queries = self._queries
         progress(f"Fetching up to {min(len(located), 4 if compact else MAX_ATTEMPTED_URLS)} exact source URLs")
         fetched = await self._fetcher.fetch(located)
         _report_fetch_failures(fetched.failures, progress)
+        if self._collector is not None and queries:
+            progress("Searching " + ", ".join(self._collector.venue_names) + " for firsthand threads")
+            voices = await self._collector.collect(queries[:2] if compact else queries)
+            for note in voices.notes:
+                progress(note)
+            read = {_canonical_url(item.final_url) for item in fetched.sources}
+            # Threads go first: they are short by construction, and the corpus
+            # budget is shared in order, so this never starves a located page.
+            fetched = FetchResult(
+                sources=[*[item for item in voices.sources if _canonical_url(item.final_url) not in read],
+                         *fetched.sources],
+                failures=fetched.failures,
+            )
+            progress(f"Read {len(voices.sources)} community thread(s)")
         if not fetched.sources and fetched.failures:
             # One fresh search may find a public alternative to an unreadable
             # forum or access wall. Never retry its subdomains or solve its
@@ -487,6 +515,10 @@ class AudienceResearcher:
             tools=[ResearchTool.WEB_SEARCH],
             **({"max_turns": 9} if compact else {}),
         )
+        # Kept beside the URLs they were proposed with; `research` hands them
+        # to the collector. The recovery pass below never overwrites a first
+        # answer with an empty one.
+        self._queries = list(answer.queries) or self._queries
         located = bounded_sources(answer.sources)
         classified = {_canonical_url(item.url): item for item in located}
         # Reuse discovery leads, never its assertions. Every page is fetched

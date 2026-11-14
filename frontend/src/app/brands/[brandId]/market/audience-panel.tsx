@@ -1572,7 +1572,7 @@ function SegmentCard({
             {researchabilityLabel(segment.researchability)}
           </Badge>
           <Badge variant={segment.assessment.priority === "incompatible" ? "destructive" : "secondary"}>
-            {segment.assessment.priority === "explore_first" ? "Explore first" : segment.assessment.priority === "review_first" ? "Review counterevidence" : segment.assessment.priority === "incompatible" ? "Incompatible" : "Hypothesis"}
+            {segment.assessment.priority === "explore_first" ? "Explore first" : segment.assessment.priority === "review_first" ? "Review counterevidence" : segment.assessment.priority === "incompatible" ? "Ruled out" : segment.assessment.evidence_strength === "absent" ? "Assumption · no buyer evidence yet" : "Early signal · needs research"}
           </Badge>
         </div>
       </CardHeader>
@@ -2097,7 +2097,7 @@ export function AudiencePanel({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-3 surface rounded-2xl p-3">
           <div className="relative min-w-48 flex-1"><Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" /><Input aria-label="Search audiences" placeholder="Search audiences, needs or industries…" value={query} onChange={(event) => setQuery(event.target.value)} className="pl-9" /></div>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground"><SlidersHorizontal className="size-4" /><span className="sr-only">Audience priority</span><select value={priority} onChange={(event) => setPriority(event.target.value)} className="min-h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground"><option value="all">All priorities</option><option value="explore_first">Explore first</option><option value="review_first">Review counterevidence</option><option value="hypothesis">Hypothesis</option><option value="incompatible">Incompatible</option></select></label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground"><SlidersHorizontal className="size-4" /><span className="sr-only">Audience priority</span><select value={priority} onChange={(event) => setPriority(event.target.value)} className="min-h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground"><option value="all">All priorities</option><option value="explore_first">Explore first</option><option value="review_first">Review counterevidence</option><option value="hypothesis">Assumption or early signal</option><option value="incompatible">Ruled out</option></select></label>
           <span role="status" className="text-xs text-muted-foreground">{segments.length} of {demand.segments.length}</span>
         </div>
         {segments.length === 0 && <div className="surface rounded-2xl p-8 text-center"><Users className="mx-auto mb-3 size-6 text-muted-foreground" /><p className="font-medium">No audiences match these filters</p><Button variant="outline" size="sm" className="mt-3" onClick={() => { setQuery(""); setPriority("all"); }}>Clear filters</Button></div>}
