@@ -54,6 +54,15 @@
         "set NEXT_PUBLIC_ADMIN_API_URL=http://localhost:8011&& npm --prefix administration/frontend run dev -- --port 3011"
       ],
       "port": 3011
+    },
+    {
+      "name": "backend-audit",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "cd backend && set DATABASE_URL=sqlite:///./audit-analysis.db&& .venv\\Scripts\\python.exe -m uvicorn app.main:app --port 8020"
+      ],
+      "port": 8020
     }
   ]
 }

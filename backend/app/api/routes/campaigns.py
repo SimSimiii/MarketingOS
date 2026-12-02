@@ -211,6 +211,8 @@ def update_campaign_brief(
         return CampaignRead.model_validate(service.update_brief(campaign, data))
     except CampaignAlreadyRunningError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except CampaignTargetError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
 
 @router.post(

@@ -50,8 +50,6 @@ from app.marketing.contract import (
     DeliverableContract,
     DeliverableKind,
     check_contract,
-    linkedin_contract,
-    parse_contract,
 )
 from app.marketing.craft import CraftLoop, EmailOutcome
 from app.marketing.critic import ConversionCritic
@@ -89,7 +87,7 @@ from app.marketing.strategist import Strategist
 from app.marketing.subject_lines import SubjectBakeOff
 from app.marketing.substantiation import assess_text
 from app.marketing.tournament import PreferenceJudge
-from app.marketing.writer import EmailWriter
+from app.marketing.writer import EmailWriter, _fixed_sign_off
 from app.runtime.exceptions import ModelRuntimeError, OutputValidationError
 from app.runtime.model_session import ModelSession, Usage
 
@@ -141,6 +139,9 @@ class KnowledgeGateway(ABC):
     tested - without one. The orchestrator implements it over the artifact
     store; a test implements it over a list of strings.
     """
+
+    async def prepare_sources(self) -> None:
+        """Refresh extraction inputs if a persistent gateway requires it."""
 
     @abstractmethod
     def corpus(self) -> SourceCorpus: ...
@@ -521,9 +522,7 @@ class EmailCampaignPipeline:
 
     def read_contract(self, request: CampaignRequest) -> DeliverableContract:
         """How the request was read. Pure, so a later step can recompute it."""
-        # The channel decides the deliverable; only an email campaign has a
-        # number to read out of the user's sentence.
-        contract = linkedin_contract() if request.channel else parse_contract(request.request)
+        contract = request.deliverable_contract()
         self._observer.on_phase(
             "contract",
             f"Read the request as {contract.count} {contract.noun}(s)"
@@ -782,6 +781,7 @@ class EmailCampaignPipeline:
     async def _phase_knowledge(
         self, result: CampaignRunResult
     ) -> tuple[KnowledgeArtifacts, SourceCorpus]:
+        await self._knowledge.prepare_sources()
         corpus = self._knowledge.corpus()
         fingerprint = self._knowledge.fingerprint()
         stored = self._knowledge.load()
@@ -856,6 +856,11 @@ class EmailCampaignPipeline:
         repair_context: str = "",
     ) -> CampaignBrief:
         strategist = Strategist(self._session)
+        intent = request.effective_intent
+        guided = intent.guided_acquisition
+        if guided and not artifacts.evidence.entries and corpus.is_empty:
+            raise CraftError("Add the offer page or product material before writing this email.",
+                             role=STRATEGIST_ROLE)
         brief = direct_brief(request, artifacts, contract, self._policy, intelligence, chosen_segment)
         if brief is None:
             self._observer.on_role_started(
@@ -882,6 +887,16 @@ class EmailCampaignPipeline:
             ]
         for email in brief.emails:
             email.user_request = request.request
+            email.affiliate_purchase = intent.affiliate_purchase
+            email.own_offer_acquisition = intent.own_offer_acquisition
+            email.declared_sender = (_fixed_sign_off(request, artifacts) or "") if guided else ""
+            email.merchant_offer_url = (request.product_url or request.brand_website_url or "") if guided else ""
+            if intent.affiliate_purchase:
+                email.next_step_url = request.cta_url or ""
+                email.destination_rejected = False
+            if guided:
+                email.alternative_arguments = []
+                email.alternative_ideas = []
         release_selling_facts(brief, artifacts, intelligence)
         # After both planning paths and before a word is written, so the
         # direct route honours the user exactly as the planned one does.
@@ -931,7 +946,7 @@ class EmailCampaignPipeline:
         fallback = artifacts.audience.primary()
         self._observer.on_phase(
             "strategy",
-            ("Target audience: " if brief.focused_activation else "Drafts will be read cold by: ")
+            ("Target audience: " if brief.focused_activation or guided else "Drafts will be read cold by: ")
             + (
                 brief.reader_profile_override
                 if brief.reader_profile_override
@@ -1019,7 +1034,7 @@ class EmailCampaignPipeline:
     ) -> tuple[KnowledgeArtifacts, SourceCorpus, MaterialRecovery] | None:
         """Replan from cited proof or resolve missing material, at most once."""
 
-        if brief.strategy_mode == "direct":
+        if brief.strategy_mode == "direct" or (brief.intent and brief.intent.guided_acquisition):
             return None
 
         gaps: list[str] = []
@@ -1306,15 +1321,17 @@ class EmailCampaignPipeline:
         positioning: PositioningMap | None = None,
     ) -> CraftLoop:
         policy = self._policy
-        if brief.strategy_mode == "direct":
+        guided = bool(brief.intent and brief.intent.guided_acquisition)
+        if brief.strategy_mode == "direct" or guided:
             policy = policy.model_copy(update={
-                "max_revisions": int(brief.focused_activation), "draft_candidates": 1, "critic_enabled": False,
+                "max_revisions": min(policy.max_revisions, 1) if guided else int(brief.focused_activation),
+                "draft_candidates": 1, "critic_enabled": False,
                 "reader_panel": False, "tournament": False, "subject_variants": 0,
             })
         return CraftLoop(
             writer=EmailWriter(
                 self._session, self._observer, corpus=corpus,
-                format_attempts=2 if brief.focused_activation else None,
+                format_attempts=2 if brief.focused_activation or guided else None,
             ),
             reader=BlindReader(self._session),
             critic=ConversionCritic(self._session) if policy.critic_enabled else None,
@@ -1340,7 +1357,7 @@ class EmailCampaignPipeline:
             positioning=positioning,
             observer=self._observer,
             cancel_token=self._cancel_token,
-            read_cold=not brief.focused_activation,
+            read_cold=not (brief.focused_activation or guided),
         )
 
     def _guard(self) -> str | None:
@@ -1515,7 +1532,7 @@ class EmailCampaignPipeline:
                 )] if outcome.best.critique is not None and outcome.best.critique.verdict == "revise" else [])
                 + [issue.detail for issue in outcome.best.gates.blocking]
                 + ["Editorial note: " + issue.detail for issue in outcome.best.gates.advisory
-                   if issue.gate == "claim-review"]
+                   if issue.gate in {"claim-review", "essential-proof"}]
                 + ([outcome.selected_brief.argument_issue] if outcome.selected_brief.argument_issue else [])
                 + (["Unresolved strategy/material gap: " + outcome.unresolved_strategy] if outcome.unresolved_strategy else [])
                 + (["Unresolved audience mismatch: " + "; ".join(r.relevance_feedback for r in outcome.best.read.reported if r.situation_matches is False)] if not outcome.best.read.relevant else []),
@@ -1535,7 +1552,9 @@ class EmailCampaignPipeline:
             request=request.request,
             delivered=len(result.outcomes),
             promised=contract.count,
-            reads_expected=not (result.brief and result.brief.focused_activation),
+            reads_expected=not (result.brief and (
+                result.brief.focused_activation or (result.brief.intent and result.brief.intent.guided_acquisition)
+            )),
             effective_audience=self._effective_audience(result),
             audience_scope=getattr(result.brief, "reader_scope", ""),
             contract_violations=[violation.detail for violation in violations],

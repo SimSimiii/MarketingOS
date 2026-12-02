@@ -31,6 +31,7 @@ dependencies = [
     "beautifulsoup4>=4.12.0",
     "markdownify>=0.13.0",
     "pypdf==6.19.0",
+    "reportlab>=4.4,<5",
     "python-docx>=1.1.0",
     "langdetect>=1.0.9",
     "Pillow>=10.0.0",
@@ -62,6 +63,9 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Form", "fa
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.reports" = ["fonts/*.ttf", "fonts/LICENSE.txt"]
 
 [build-system]
 requires = ["setuptools>=68.0"]

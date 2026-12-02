@@ -118,6 +118,9 @@ async def _compile(
     scope = ArtifactScope(brand_id=brand_id)
     try:
         with Session(engine) as db:
+            from app.services.knowledge_service import KnowledgeService
+
+            await KnowledgeService(db).refresh_web_sources(scope)
             store = ArtifactStore(db)
             previous = store.load(scope)
             version = previous.version if previous else 0

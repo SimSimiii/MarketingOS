@@ -3,13 +3,18 @@
 **Email campaigns without hiring a copywriter.** You point it at your website, upload a
 PDF or a screenshot, and ask for what you need in your own words:
 
-> *"Create a five-email onboarding campaign for my SaaS."*
+> *"Write one acquisition email to win new customers for my SaaS."*
 
 MarketingOS reads your material into a set of facts it is allowed to claim, decides what
-the campaign says and in what order, writes each email, has every draft read by an AI model
-that has not seen the brief, rewrites what did not land, and hands you finished
+the campaign says and in what order, writes each email, reviews its claims against
+literal sources with a separate AI model, and hands you finished
 reviewed email text you can copy and paste after checking the facts, links and brand voice.
 Incomplete runs retain their delivery count and the reason they need attention.
+
+The guided acquisition path produces one English email with a bounded factual
+rewrite. Its source reviewer sees the brief and sources; this is not a cold
+commercial read. Custom campaign modes can additionally use cold readers and
+editorial revision. Generated copy still needs ordinary brand review.
 
 It also reads the market you are being compared in — who the buyer is really deciding
 between, what each of them promises, which captured claims are shared and which differences
@@ -27,13 +32,13 @@ market for the buyers that material could not contain: the industry one over wit
 problem and a different vocabulary, the person who feels the pain daily but does not sign,
 the agency that would put it in front of forty clients, the company that only becomes a buyer
 the week something happens to it. Each one comes back with an estimated hit rate and the
-reasoning behind it, and any of them can be handed to a campaign as the person every draft is
-written to and graded by. Pick one and it will go and find them by name, reading each
+reasoning behind it, and any of them can be handed to a campaign as the person the email is
+written to. Optional custom-mode cold readers can assess that audience's response. Pick one and it can find prospects by name, reading each
 organisation's own pages for a published way in — and keeping only the contact details that
 were actually on a page it fetched, because a fluent guess at an email address is
 indistinguishable from a real one until the mail bounces.
 
-Email campaigns remain the full strategy-and-review pipeline. A brand's LinkedIn
+The guided email uses strategy and source review. Custom campaigns can use the longer craft loop described below. A brand's LinkedIn
 workspace proposes who is worth writing to - read out of the compiled knowledge and
 the audience map rather than typed - and then searches the public web for profiles
 matching those criteria. Writing to one of them is a campaign like any other: the
@@ -42,6 +47,12 @@ of a sequence. These are drafts for review and copying; the application does not
 send messages. See [LinkedIn and manual run refresh](docs/linkedin-and-run-refresh.md).
 
 ## Stack
+
+Brands can also export the analyses already available as a dated PDF or Markdown
+commercial report, without generating an email. Choose a summary, full detail or
+individual sections and an audience from **Export report** on the brand overview,
+Knowledge base or Market. Reports retain their sources and versions, and exports
+use no model calls or analysis credits. See [report exports](docs/report-exports.md).
 
 - **Backend**: Python 3.12+ / FastAPI / SQLModel / SQLite / Alembic / Pydantic v2 — see
   [backend/README.md](backend/README.md)
@@ -124,7 +135,7 @@ the command above:
 
 ### Billed — can the judges tell good from bad?
 
-The craft loop is decided end to end by judgment: a cold reader scores every draft, a
+In custom campaign modes, the craft loop uses judgment: a cold reader scores each draft, a
 preference judge decides which version ships. Nothing else in the system notes *those*, so
 if they cannot separate a specific email from a vague one, every number downstream is a
 number about nothing. The bench answers it without needing a single user, by pairing each
@@ -285,10 +296,10 @@ five minutes" is not a crowded axis, it is one checkable claim surrounded by noi
 specificity is scored, and an axis where we alone carry a figure comes back as open ground.
 
 That map is what the Strategist plans against, and it feeds a fourth gate the loop was missing.
-The **sameness check** (`backend/app/market/sameness.py`) is free, runs on every draft, and
-blocks — on a short closed list of *argument frames* rather than phrases, because "name the
+The legacy **sameness check** (`backend/app/market/sameness.py`) is a free diagnostic over
+a short closed list of *argument frames* rather than phrases, because "name the
 reader's competitor as the threat" fails the same way in twenty wordings and the copy has to be
-sent back with the frame named. Beside it sits the swap test, which strips out every word two or
+reviewed with the frame named. It is not a production delivery veto. Beside it sits the swap test, which strips out every word two or
 more competitors also spend and asks whether anything distinctive is left; that one is advisory,
 because its corpus is a handful of crawled sites rather than the category.
 
@@ -336,7 +347,7 @@ reporting this the whole time — "what it sells: honestly, I could not tell" �
 reached no comparison, no gate and no rewrite rule. The draft competed on its click estimate,
 which is an estimate of what people do with an email they understood.
 
-It is measured twice now, once free and once as judgment. `clarity_gate` is a string search: it
+The historical custom-mode evaluation measured it twice. `clarity_gate` is a diagnostic string search: it
 looks for the offering everywhere the reader is actually reading and deliberately *not* in the
 sign-off, because a name under "- the Notewright team" answers who sent this rather than what
 this is. `BlindRead.understood` is the half a regular expression cannot do — could they say what
@@ -357,7 +368,7 @@ the email onto their ground and hands the reader a second brand to go and look u
 mechanism they all share is the same insight with none of that cost. Without that beat, the
 fourth one is a boast, and a stranger reads boasts as noise.
 
-**A role exists when its ignorance is load-bearing.** The Blind Reader is never shown the
+**A role exists when its ignorance is load-bearing.** In custom campaign modes, the Blind Reader is never shown the
 request, the brief or the product docs, and that is the entire mechanism: ask a model that
 has read the brief what an email is selling and it answers from the brief. What it must be
 told is *who it is* — the segment the Strategist chose to write to, not whichever segment
@@ -369,7 +380,7 @@ an email that reads beautifully and argues the wrong thing. Roles are not split 
 title; four "analysis agents" that each saw a fragment of the same material are one
 Strategist now.
 
-**Quality is a loop with a floor, not a gate at the end.** Each email starts as several
+**Quality is a loop with a floor, not a gate at the end.** In custom campaign modes, an email can start as several
 different openings, not one: they are screened by the free checks and one cold read, and
 only the one a stranger responded to earns the critic and the rewrites. Refinement alone
 cannot do that job — it walks a single draft toward the middle of the register it started
@@ -380,7 +391,7 @@ winner is rewritten up to a bounded number of times, and a rewrite is kept only 
 actually scored better. Mechanical checks and the independent AI source review
 control delivery. Editorial taste stays advisory, with bounded rewrites.
 
-**A number nobody gave is not a score.** The floor is real: a campaign whose copy a cold
+**A number nobody gave is not a score.** In custom campaign modes, a campaign whose copy a cold
 reader said they would not click is reported as degraded, with the positions named, because
 a run that ends out of rewrites has not succeeded and saying otherwise teaches the user that
 the headline number means nothing. A cold read that fails to come back is recorded as no

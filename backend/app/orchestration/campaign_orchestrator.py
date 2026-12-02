@@ -32,6 +32,7 @@ from app.marketing.craft import EmailVersion
 from app.marketing.critic import Critique
 from app.marketing.email_copy import Email
 from app.marketing.gates import GateReport
+from app.marketing.grounding import absolute_destination
 from app.marketing.intelligence import (
     CampaignIntelligenceBundle,
     adapt_researched_audience,
@@ -138,6 +139,13 @@ class _DbKnowledgeGateway(KnowledgeGateway):
     @property
     def scope(self) -> ArtifactScope:
         return self._scope
+
+    async def prepare_sources(self) -> None:
+        from app.services.knowledge_service import KnowledgeService
+
+        await KnowledgeService(self._session).refresh_web_sources(self._scope)
+        self._documents = self._store.source_documents(self._scope)
+        self._corpus = None
 
     def corpus(self) -> SourceCorpus:
         if self._corpus is None:
@@ -968,6 +976,9 @@ class CampaignOrchestrator:
                         **email.model_dump(mode="json"),
                         "pull": outcome.best.read.pull,
                         "semantic_review": outcome.best.gates.semantic_review,
+                        "affiliate_link_missing": outcome.selected_brief.affiliate_purchase and not campaign.cta_url,
+                        "acquisition_link_missing": outcome.selected_brief.own_offer_acquisition
+                        and not outcome.selected_brief.next_step_url,
                         "revisions": len(outcome.versions) - 1,
                         "single_idea": outcome.selected_brief.single_idea,
                         "evidence_ids": outcome.selected_brief.evidence_ids,
@@ -992,20 +1003,23 @@ class CampaignOrchestrator:
         renders them. Public because an email edited after the run has to
         come out looking exactly like the one it replaces."""
         tier, brand = self._presentation(campaign)
-        style = style_for_action(
-            brand, explicit_url=(
-                brief.next_step_url if brief.next_step_url.lower().startswith(("https://", "http://"))
-                else campaign.cta_url if not brief.next_step_url and not brief.argument_issue else None
-            ),
-            planned_action=brief.next_step_url,
-            offer=artifacts.offer if artifacts else None,
-            require_planned_destination=True,
-            licensed_urls=(
-                [entry.source for entry in artifacts.evidence.entries
-                 if entry.id in brief.evidence_ids]
-                if artifacts else []
-            ),
-        )
+        if brief.own_offer_acquisition or brief.affiliate_purchase:
+            style = replace(brand, cta_url=absolute_destination(brief.next_step_url, ""))
+        else:
+            style = style_for_action(
+                brand, explicit_url=(
+                    brief.next_step_url if brief.next_step_url.lower().startswith(("https://", "http://"))
+                    else campaign.cta_url if not brief.next_step_url and not brief.argument_issue else None
+                ),
+                planned_action=brief.next_step_url,
+                offer=artifacts.offer if artifacts else None,
+                require_planned_destination=True,
+                licensed_urls=(
+                    [entry.source for entry in artifacts.evidence.entries
+                     if entry.id in brief.evidence_ids]
+                    if artifacts else []
+                ),
+            )
         if tier is EmailTier.BRANDED and (picture := self._picture(campaign, style.cta_url)):
             style = replace(style, picture=picture)
         return text_alternative(email, style), _html_or_none(email, tier, style), tier

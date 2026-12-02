@@ -72,6 +72,12 @@ is not a ranking criterion. Do not require an influencer, trigger or unintended 
 Define organization + workflow + need as the segment identity. Put user_role, buyer_role,
 trigger and current_alternative in separate fields. Two roles in the same buying situation
 are usually one segment. Use kind as a descriptive legacy label, not a quota to fill.
+Set own_product_usage to required only if segment membership assumes they already
+use this company's offer (including a free account or trial), not if they use a
+competitor or an internal workaround. Use not_required if new buyers can qualify,
+and unknown if unclear. For a first acquisition campaign, prioritize candidates
+that a new buyer can join. An upgrade from this product's free plan is a separate
+opportunity. Keep an optional usage or quota signal out of the audience name.
 
 Each candidate needs a specific name, who, why_them (a hypothesis), pains, objection,
 observable signals, named venues in where, and a machine-readable definition of membership.

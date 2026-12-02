@@ -409,7 +409,8 @@ def render_html(
     if branded:
         blocks.append(_divider(scale))
     blocks.append(_cta(email.call_to_action, style, tier, scale))
-    blocks.append(_signoff(email.sign_off, scale))
+    if email.sign_off.strip():
+        blocks.append(_signoff(email.sign_off, scale))
     if email.postscript.strip():
         blocks.append(_postscript(email.postscript, scale))
     if branded or style.footer_lines or style.unsubscribe_url:

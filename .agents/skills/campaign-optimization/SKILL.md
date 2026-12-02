@@ -68,6 +68,13 @@ subscription quota used inside a MarketingOS campaign.
 
 ## Operational interfaces
 
+For a complete brand audit starting with only a homepage, first read
+`docs/operations/brand-audit.md` from the repository root. It records the exact
+ingestion, compilation, market, audience, dossier and campaign APIs, their polling
+and snapshot commands, stage review criteria, and safe retry rules. Use
+`scripts/audit_brand_flow.py`; do not manually feed discovered help/docs URLs into
+that audit. Positioning and Competitors share one market scan, not two jobs.
+
 | Operation | Request | Key response |
 | --- | --- | --- |
 | Find brand | `GET /brands` | array of `id`, `name`, `website_url` |
@@ -171,6 +178,16 @@ case state): `quality_history` entries with `iteration`, `execution_id`,
 `iteration`, and `execution_id`. Recompute `quality_best` after every scored
 iteration. A passing test suite assesses the implementation only; it must never
 raise the product-quality score without inspection of the resulting assets.
+
+For every MarketingOS commercial verdict, follow the full acquisition workflow in
+`docs/operations/brand-audit.md`. Run ingestion, Knowledge compilation and capability
+derivation, the competitor and positioning scan, audience mapping, research and a
+current relevance dossier for the selected audience. Then generate and inspect an
+exported acquisition email for that audience. Check the trace for the dossier ID,
+freshness and evidence used. A replay may reuse captured current stages from the
+same workflow. Record the reused steps. Inspect and grade each stage for factual
+reliability and practical usefulness. Treat tests with missing stages as diagnostics
+and keep the commercial verdict open until the full workflow has been evaluated.
 
 Judge the actual delivered email(s) against a sellable-result bar: a reasonable
 buyer in the target market could use the copy after ordinary brand review and

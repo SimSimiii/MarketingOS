@@ -4,7 +4,8 @@ import { useCallback, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
-import { Crosshair, Download, Users, ShieldCheck, Radar, Swords, RefreshCw, ScanSearch } from "lucide-react";
+import { Crosshair, Users, ShieldCheck, Radar, Swords, RefreshCw, ScanSearch } from "lucide-react";
+import { BrandReportDialog } from "@/components/brand-report-dialog";
 import { BrandDisclosure, BrandSectionHeader } from "../../brand-ui";
 
 import { AudiencePanel } from "./audience-panel";
@@ -171,8 +172,7 @@ export function MarketView({
     <div className="space-y-5">
       <BrandSectionHeader title="Market intelligence" description="Understand your buyers, track competitors and find the evidence that sets you apart." actions={
         <div className="flex flex-wrap items-center gap-2">
-          {/* An href rather than a fetch: the report is a file, and the browser already knows how to save one. */}
-          <a href={api.marketReportUrl(brand.id)} title="Who to target first, what buyers say with their sources, and the competitors read" className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-white/[0.04]"><Download className="size-4" />Download report</a>
+          <BrandReportDialog brandId={brand.id} />
           <Button variant="outline" size="sm" disabled={refreshing} onClick={refreshStatus}><RefreshCw className={refreshing ? "size-4 animate-spin" : "size-4"} />{refreshing ? "Refreshing…" : "Refresh results"}</Button>
         </div>
       } />

@@ -48,6 +48,16 @@ def test_newer_clean_run_clears_an_old_warning_and_does_not_leak_to_other_campai
     assert rows[other["id"]]["last_run_status"] is None
 
 
+def test_source_review_only_does_not_report_a_missing_cold_read_as_editorial_failure():
+    execution = CampaignExecution(status=ExecutionStatus.COMPLETED, result={"report": {
+        "reads_expected": False, "delivered": 1, "promised": 1,
+        "emails": [{"clean": True, "landed": False, "understood": True, "read_reported": False}],
+    }})
+    assert execution.outcome_status == "completed"
+    execution.result["report"]["emails"][0]["unresolved"] = ["Claim needs review"]
+    assert execution.needs_review
+
+
 def test_legacy_completed_run_with_a_stop_reason_still_needs_review(client, engine):
     campaign = create_campaign(client)
     with Session(engine) as session:

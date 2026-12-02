@@ -81,7 +81,7 @@ export function CampaignDetailView() {
           {executions.length === 0 && <EditBriefDialog key={campaign.updated_at} campaign={campaign} />}
           {campaign.brand_id && (
             <NewCampaignDialog
-              trigger={<Button variant="outline">Generate another type</Button>}
+              trigger={<Button variant="outline">Create another email</Button>}
               prefill={{
                 brandId: campaign.brand_id,
                 productDescription: campaign.product_description,
@@ -97,6 +97,12 @@ export function CampaignDetailView() {
           <StartCampaignButton campaignId={campaign.id} advice={generationAdvice} hasActiveRun={Boolean(live)} />
         </>}
       />
+
+      {campaign.intent?.affiliate_purchase && !campaign.cta_url && (
+        <Notice tone="warning" title="Affiliate link missing">
+          Add your link before running to include it in the export. You can still generate a draft.
+        </Notice>
+      )}
 
       {generationAdvice?.recommendation && (
         <Notice

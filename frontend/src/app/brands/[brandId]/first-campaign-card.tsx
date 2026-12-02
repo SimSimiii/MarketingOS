@@ -13,9 +13,11 @@ import { refreshPage } from "@/lib/page-data";
 import { problemText, progressText } from "@/lib/product-progress";
 import type { MarketJob } from "@/lib/types";
 
+const defaultObjective = "Introduce our product to a prospective customer with one documented next step toward buying.";
+
 export function FirstCampaignCard({ brandId, initialJob }: { brandId: string; initialJob: MarketJob | null }) {
   const [job, setJob] = useState(initialJob);
-  const [objective, setObjective] = useState("Introduce our product to a new buyer with one clear next step.");
+  const [objective, setObjective] = useState("");
   const [starting, setStarting] = useState(false);
   const [connectionLost, setConnectionLost] = useState(false);
   const running = job?.state === "running";
@@ -59,10 +61,11 @@ export function FirstCampaignCard({ brandId, initialJob }: { brandId: string; in
 
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
-    if (starting || running || objective.trim().length < 10) return;
+    const brief = objective.trim() || defaultObjective;
+    if (starting || running || brief.length < 10) return;
     setStarting(true);
     try {
-      setJob(await api.prepareFirstCampaign(brandId, objective.trim()));
+      setJob(await api.prepareFirstCampaign(brandId, brief));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not start preparation.");
     } finally {
@@ -94,17 +97,17 @@ export function FirstCampaignCard({ brandId, initialJob }: { brandId: string; in
               {job ? "Your sources and research are saved. Describe the specific use you want to introduce, or review the audience evidence."
                 : "We read your sources, compare a few audiences and check the evidence for the strongest one. You can review the recommendation before generating one email."}
             </p>
-            <Label htmlFor="first-campaign-objective">What should the email accomplish?</Label>
+            <Label htmlFor="first-campaign-objective">Additional directions (optional)</Label>
             <Textarea
               id="first-campaign-objective"
               value={objective}
               onChange={(event) => setObjective(event.target.value)}
+              placeholder={defaultObjective}
               minLength={10}
               maxLength={2000}
-              required
             />
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={starting || objective.trim().length < 10}>
+              <Button type="submit" disabled={starting || (objective.trim().length > 0 && objective.trim().length < 10)}>
                 {starting ? "Starting…" : job ? "Continue preparation" : "Prepare campaign"}
               </Button>
               {job && (

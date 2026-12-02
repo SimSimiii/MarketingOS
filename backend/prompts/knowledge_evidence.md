@@ -67,6 +67,12 @@ Do not omit the base price of a named plan while extracting its included feature
 the name is a heading above the amount, copy the contiguous Markdown block, including
 its original newlines and heading markers. Do not reconstruct “Plan: $29/month” when the
 source does not contain that punctuation. Keep any billing conditions in the same block.
+For a retail product detail page, prioritize the main item's price over accessories and
+recommendations. Keep the product name as subject and the exact variant, region and
+currency in conditions when the published passage establishes them. Record explicit
+availability as its own offer fact for that same subject and variant, including sold-out
+or preorder status. An Add to cart control can document the purchase path when tied
+to the product. It never certifies current stock.
 
 Vendor comparison pages describe the vendor's assertions about rivals. Keep rival claims
 attributed and scoped to that comparison; do not turn them into facts about this product or

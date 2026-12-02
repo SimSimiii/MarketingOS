@@ -709,6 +709,11 @@ class KnowledgeArtifacts(BaseModel):
             }),
         })
 
+    def for_acquisition_prompts(self) -> "KnowledgeArtifacts":
+        """Keep business identity and derive claims from the ledger and captured excerpts."""
+        business = self.business.model_copy(update={"facts": [], "what_it_does": ""})
+        return self.model_copy(update={"business": business})
+
     def render_for_strategy(self) -> str:
         """Everything, for the one role that decides what the campaign says."""
         return (

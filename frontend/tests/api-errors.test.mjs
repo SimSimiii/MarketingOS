@@ -15,6 +15,34 @@ async function client() {
   return { ...clientModule, api: clientModule.createApi({ header: async () => ({}) }) };
 }
 
+test('report downloads refresh expired authentication and preserve binary content', async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  let requests = 0;
+  let refreshed = 0;
+  globalThis.fetch = async (url, init) => {
+    assert.match(url, /\/brands\/brand\/reports\/report\/download\?format=pdf$/);
+    assert.equal(init.headers.Authorization, 'Bearer access');
+    return ++requests === 1
+      ? new Response(JSON.stringify({ detail: 'Expired' }), { status: 401 })
+      : new Response('%PDF-test', { headers: { 'Content-Type': 'application/pdf' } });
+  };
+  const { createApi } = await client();
+  const api = createApi({ header: async () => ({ Authorization: 'Bearer access' }), refresh: async () => { refreshed++; return true; } });
+  const blob = await api.downloadReport('brand', 'report', 'pdf');
+  assert.equal(await blob.text(), '%PDF-test');
+  assert.equal(blob.type, 'application/pdf');
+  assert.equal(refreshed, 1);
+});
+
+test('report download errors surface as readable errors instead of downloaded JSON', async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  globalThis.fetch = async () => new Response(JSON.stringify({ detail: 'Report not found' }), { status: 404 });
+  const { api, ApiError } = await client();
+  await assert.rejects(api.downloadReport('brand', 'report', 'md'), e => e instanceof ApiError && e.status === 404);
+});
+
 for (const status of [404, 503]) {
   test(`API error ${status} preserves status and readable message`, async t => {
     const previous = globalThis.fetch;

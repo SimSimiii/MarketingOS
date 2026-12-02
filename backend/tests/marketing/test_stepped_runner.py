@@ -73,6 +73,7 @@ def _campaign(session: Session) -> Campaign:
             source_type="website",
             content=SITE,
             source_url="https://example.com",
+            document_metadata={"web_extraction_version": 2},
         )
     )
     session.commit()

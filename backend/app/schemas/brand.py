@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
 from app.marketing.gates import GateIssue
 from app.marketing.grounding import GroundingDecision
+from app.marketing.steering import SteeringOption
 from app.schemas.types import UtcDatetime
 
 
@@ -112,3 +113,4 @@ class KnowledgeArtifactsRead(BaseModel):
     voice_learned: bool
     #: The full artifact bundle, for a client that wants to render the detail.
     artifacts: dict
+    acquisition_angles: list[SteeringOption] = Field(default_factory=list)

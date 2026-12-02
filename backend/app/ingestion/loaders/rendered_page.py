@@ -25,6 +25,8 @@ _MAX_ACCEPTED_BYTES = 20_000_000
 
 
 def _values_loaded(original: str, body: str) -> bool:
+    if "unresolved_template_values" in content_issues(original):
+        return "unresolved_template_values" not in content_issues(body)
     if "dynamic_values_missing" not in content_issues(original):
         return True
     # Hydration can remove placeholders before it fills the price widgets.
@@ -86,7 +88,7 @@ _VISIBLE_HTML = """() => {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return '';
     const name = node.tagName.toLowerCase();
-    if (['script','style','noscript','iframe','object','embed','svg','canvas','input','textarea'].includes(name)) return '';
+    if (['template','script','style','noscript','iframe','object','embed','svg','canvas','input','textarea'].includes(name)) return '';
     const style = getComputedStyle(node);
     if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden') return '';
     // Reading a web component must not instantiate another copy of it.

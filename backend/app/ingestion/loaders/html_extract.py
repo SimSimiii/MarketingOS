@@ -15,7 +15,7 @@ from app.ingestion.loaders.public_content import hydrate_public_article
 
 #: Navigation and scripting. A header may contain product or pricing copy,
 #: rather than site chrome; it is handled separately below.
-_REMOVED_TAGS = ("script", "style", "nav", "footer", "noscript", "svg")
+_REMOVED_TAGS = ("script", "style", "nav", "footer", "noscript", "svg", "template")
 
 _DOCUMENTATION_HOSTS = frozenset({"docs", "doc", "documentation", "help", "support",
                                    "developers", "developer"})
@@ -161,6 +161,10 @@ def extract_link_candidates(
     hydrate_public_article(soup)
 
     scored: dict[str, int] = {}
+    # Inert page recipes are not published destinations. A rendered, active
+    # instance outside the template remains eligible like any other anchor.
+    for tag in soup.find_all(["template", "script", "style", "noscript"]):
+        tag.decompose()
     focus_words = _focus_words(focus)
     for anchor in soup.find_all("a", href=True):
         href = str(anchor["href"]).strip()

@@ -10,7 +10,7 @@ from app.ai.roles import validate_overrides
 from app.auth.principal import Principal
 from app.auth.scope import owned
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
-from app.marketing.contract import linkedin_contract, parse_contract
+from app.marketing.contract import parse_contract
 from app.marketing.direct import direct_brief, focused_activation
 from app.marketing.forecast import forecast
 from app.marketing.intent import CampaignIntent
@@ -223,6 +223,8 @@ class CampaignService:
             raise CampaignAlreadyRunningError(
                 "This campaign has execution history. Duplicate it before editing its brief."
             )
+        if campaign.channel and data.intent and data.intent.guided_acquisition:
+            raise CampaignTargetError("Guided acquisition is an email campaign.")
         for field, value in data.model_dump().items():
             setattr(campaign, field, value)
         campaign.updated_at = datetime.now(UTC)
@@ -398,10 +400,6 @@ class CampaignService:
             (campaign.policy or {}).get("preset"),
             {k: v for k, v in (campaign.policy or {}).items() if k != "preset"} or None,
         )
-        # Same rule as the pipeline's: the channel decides the deliverable,
-        # and only an email campaign has a number to read out of a sentence.
-        contract = linkedin_contract() if campaign.channel else parse_contract(campaign.request)
-
         store = ArtifactStore(self._session)
         scope = ArtifactScope.for_campaign(campaign)
         documents = store.source_documents(scope)
@@ -418,6 +416,7 @@ class CampaignService:
             cta_url=campaign.cta_url, channel=campaign.channel,
             product_url=campaign.product_url, brand_website_url=brand.website_url if brand else None,
         )
+        contract = request.deliverable_contract()
         estimate = forecast(
             policy,
             contract,
@@ -429,6 +428,7 @@ class CampaignService:
             ),
             focused_activation=focused_activation(request),
             required_fact=bool(request.effective_intent.required_fact.strip()),
+            guided_acquisition=request.effective_intent.guided_acquisition,
         )
         # Read once. Both figures below describe the same set of past runs,
         # and finding it walks every campaign the user has ever made.

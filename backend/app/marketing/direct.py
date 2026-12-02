@@ -34,6 +34,8 @@ def direct_brief(
     if contract.kind is not DeliverableKind.SINGLE_EMAIL or contract.count != 1:
         return None
     intent = request.effective_intent
+    if intent.guided_acquisition:
+        return None
     if policy.strategy_mode == "auto" and (
         request.intent is None or intent.objective not in _DIRECT_OBJECTIVES
     ):

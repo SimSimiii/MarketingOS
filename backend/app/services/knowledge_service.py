@@ -5,6 +5,7 @@ import tempfile
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlmodel import Session, select
@@ -16,11 +17,16 @@ from app.ingestion.assets.loader import AssetLoader
 from app.ingestion.assets.store import InMemoryAssetStore
 from app.ingestion.chunkers.heading_chunker import HeadingChunker
 from app.ingestion.documents import KnowledgeDocument as IngestedDocument
-from app.ingestion.documents import SourceType
+from app.ingestion.documents import RawDocument, SourceType
+from app.ingestion.exceptions import LoaderError
+from app.ingestion.extraction_policy import WEB_EXTRACTION_VERSION, current_web_extraction
 from app.ingestion.loaders.brand_logo import usable_logo
+from app.ingestion.loaders.public_content import content_issues
 from app.ingestion.loaders.registry import default_registry, detect_source_type
+from app.ingestion.loaders.rendered_page import render_public_html
 from app.ingestion.loaders.site_crawler import DEFAULT_MAX_PAGES, SiteCrawler
 from app.ingestion.loaders.site_identity import SiteIdentity, same_site
+from app.ingestion.metadata import build_source_metadata
 from app.ingestion.multimodal_pipeline import MultimodalIngestionPipeline
 from app.ingestion.normalizers.default_normalizer import DefaultNormalizer
 from app.ingestion.ocr.tesseract_provider import TesseractOCRProvider
@@ -28,7 +34,7 @@ from app.ingestion.pipeline import IngestionPipeline, default_cleaners
 from app.ingestion.store.in_memory_store import InMemoryKnowledgeStore
 from app.ingestion.vision.claude_vision_provider import ClaudeVisionProvider
 from app.knowledge.base import KnowledgeBase, build_knowledge_base
-from app.knowledge.store import ArtifactScope, ArtifactStore
+from app.knowledge.store import ArtifactScope, ArtifactStore, current_documents
 from app.models.brand import Brand
 from app.models.campaign import Campaign
 from app.models.knowledge_document import KnowledgeDocument
@@ -70,6 +76,66 @@ class KnowledgeService:
     # Eagerly wiring up loaders, cleaners, a chunker, an OCR provider and a
     # vision provider on every one of those was pure waste.
 
+    async def refresh_web_sources(self, scope: ArtifactScope) -> list[str]:
+        """Replace legacy extraction inputs; keep superseded rows as history.
+
+        A failed refresh quarantines that page instead of silently licensing
+        its old text. Other readable sources can still produce a partial run.
+        """
+        rows = (self._documents.list_for_brand(scope.brand_id) if scope.brand_id is not None
+                else self._documents.list_for_campaign(scope.campaign_id))
+        stale = [doc for doc in current_documents(rows, include_unusable=True)
+                 if doc.source_type == SourceType.WEBSITE and doc.source_url
+                 and not (doc.document_metadata or {}).get("source_redirected_to")
+                 and (not current_web_extraction(doc.document_metadata)
+                      or (doc.document_metadata or {}).get("extraction_unusable"))]
+        # Spend the two browser attempts on the homepage and unresolved values
+        # before secondary pages with inert templates but no missing fields.
+        stale.sort(key=lambda doc: (bool((doc.document_metadata or {}).get("extraction_unusable")),
+                                    bool(urlsplit(doc.source_url).path.rstrip("/")),
+                                    not bool(content_issues(doc.content))))
+        failed = []
+        renders = 0
+
+        async def render_bounded(url: str, html: str) -> str | None:
+            nonlocal renders
+            if renders >= 2:
+                return None
+            renders += 1
+            return await render_public_html(url, html)
+
+        crawler = SiteCrawler(max_pages=1, renderer=render_bounded)
+        for doc in stale[:40]:
+            try:
+                pages = await crawler.crawl(doc.source_url)
+                if not pages:
+                    raise ValueError("No readable source content")
+                for raw in pages:
+                    ingested = await self._ingest_page(raw)
+                    self._persist(ingested, scope.campaign_id, scope.brand_id, None)
+                if all(raw.source != doc.source_url for raw in pages):
+                    doc.document_metadata = {**(doc.document_metadata or {}), "extraction_unusable": True,
+                                             "source_redirected_to": pages[0].source}
+                    self._documents.update(doc)
+            except (LoaderError, ValueError):
+                failed.append(doc.source_url)
+                doc.document_metadata = {**(doc.document_metadata or {}), "extraction_unusable": True,
+                                         "content_issues": ["source_refresh_unavailable"]}
+                self._documents.update(doc)
+        if len(stale) > 40:
+            raise ValueError("Refreshed 40 legacy web pages. Continue compilation to refresh remaining pages.")
+        if any(doc.source_type == SourceType.WEBSITE and not current_web_extraction(doc.document_metadata)
+               for doc in self._artifacts.source_documents(scope)):
+            raise ValueError("Some web sources still use the previous extraction. Refresh them before compilation.")
+        if failed:
+            for doc in self._artifacts.source_documents(scope):
+                meta = dict(doc.document_metadata or {})
+                meta["crawl_unreadable_urls"] = sorted(set(meta.get("crawl_unreadable_urls", [])) | set(failed))
+                meta["content_issues"] = list(dict.fromkeys([*meta.get("content_issues", []), "partial_crawl"]))
+                doc.document_metadata = meta
+                self._documents.update(doc)
+        return failed
+
     @cached_property
     def _store(self) -> InMemoryKnowledgeStore:
         # A fresh in-memory store per instance: SQL is the real persistence,
@@ -102,6 +168,16 @@ class KnowledgeService:
             store=self._store,
             asset_store=InMemoryAssetStore(),
         )
+
+    async def _ingest_page(self, raw: RawDocument) -> IngestedDocument:
+        document = await self._pipeline.ingest_raw(raw)
+        # Content deduplication may return another page's cached document.
+        # SQL history still needs this fetch's actual origin and extraction metadata.
+        return document.model_copy(update={
+            "url": raw.source,
+            "title": raw.metadata.get("title") or document.title,
+            "metadata": {**document.metadata, **build_source_metadata(raw)},
+        })
 
     async def ingest_source(
         self,
@@ -162,7 +238,7 @@ class KnowledgeService:
         pages = await crawler.crawl(url, focus=focus) if focus else await crawler.crawl(url)
         documents: list[KnowledgeDocument] = []
         for raw in pages:
-            ingested = await self._pipeline.ingest_raw(raw)
+            ingested = await self._ingest_page(raw)
             documents.append(self._persist(ingested, campaign_id, brand_id, None))
         logger.info("crawled %s into %d document(s)", url, len(documents))
         if brand_id is not None and pages:
@@ -332,6 +408,11 @@ class KnowledgeService:
         if filed is not None:
             digest = hashlib.sha256(ingested.content.encode("utf-8")).hexdigest()
             already = filed.get(digest)
+            if already is not None and ingested.source == SourceType.WEBSITE:
+                same_url = [doc for doc in filed.values() if doc.source_url == ingested.url]
+                latest = max(same_url, key=lambda doc: (doc.created_at.replace(tzinfo=None), str(doc.id)), default=None)
+                if already.source_url != ingested.url or latest is not already:
+                    already = None
             if already is not None:
                 if ingested.source == SourceType.WEBSITE and ingested.url == already.source_url:
                     refreshed = dict(already.document_metadata or {})
@@ -339,8 +420,9 @@ class KnowledgeService:
                     # new product photograph, a new logo - and a page read
                     # before identity was recorded gets it on the next crawl.
                     for key, default in (("content_issues", []), ("crawl_unreadable_urls", []), ("rendered", False),
-                                         ("identity", {})):
+                                         ("identity", {}), ("web_extraction_version", WEB_EXTRACTION_VERSION)):
                         refreshed[key] = metadata.get(key, default)
+                    refreshed.pop("extraction_unusable", None)
                     if refreshed != already.document_metadata:
                         already.document_metadata = refreshed
                         self._documents.update(already)

@@ -11,6 +11,81 @@ every fact you state is true, and a condition attached to a promise you make sta
 promise ("free delivery over €50"). The rules below about evidence and scope are what keep the
 email true. None of them is a reason to sell less.
 
+{% if guided_acquisition %}
+## Write for the buying decision
+
+Write like a person talking to a prospective customer. Open
+with a specific recognizable situation and give the reader a reason to care
+before describing the product. Translate the selected benefit or combination into
+what changes for the reader. Show why the benefits work together in that situation
+when the brief and evidence support the combination. Frame a proposed buying
+situation as an example, possibility or question. Put proof close to the claim it supports
+and answer the objection that could stop this reader from buying. Phrase an inferred
+objection as a possibility, without claiming how many people hold it. Choose only
+the product details that prove the buying argument. Describe the offer's
+supported advantage directly. Claims about what a competing product cannot do
+need their own evidence. The strategy and audience descriptions help you decide
+what to say. Use literal sources for what you assert. If a source only lists a
+customer, do not claim they used a particular feature, took a particular route,
+or obtained a result. Keep the subject and preview within the same scope as the
+body. For example, "Apple Podcasts, Spotify and more" cannot become "every app."
+Name what the product delivers. Claims about how many steps it takes, how another
+workflow operates, or what happens automatically need specific source support.
+Keep sentences conversational
+and concrete. Omit implementation steps unless they affect the
+purchase decision. Avoid empty urgency, pressure, invented personal experience,
+and guesses about what an individual has already done. Never presume that a
+prospect is already a customer or has a site or workflow on this product.
+Use the details that make the advantage believable or help the reader decide. Translate
+menu paths, settings and feature lists into the useful result. Name a control only
+when it is a reason to choose the offer. Give the reader a reason to take the next
+step before asking them to click.
+If the brief identifies a source-backed reason to act, let the reader recognize
+the actual change or decision in the opening. A date by itself is not an
+explanation. Respect the source qualification and frame the decision
+conditionally, without assuming the reader's status or deadline.
+If research does not establish how common the problem is, name the reader's
+possible situation directly with an if-clause. Avoid implying how often it
+happens or which part buyers struggle with most.
+When current applicability is unconfirmed, name the actual choice the source
+describes conditionally and leave an exact deadline out of the pitch.
+For a trial or demo pitch, leave out standalone processor rates unless the user
+asks for them or the email makes a supported cost comparison. In that case,
+include the merchant's applicable plan and fee terms too. Preserve relevant
+payment prerequisites at the scope supported by the source.
+
+Preserve the substance of the brief's essential proofs and use each for its
+stated purpose. Fit them into the argument in natural language with the original
+attribution and scope. When a proof cannot be stated accurately in context,
+narrow the claim or adapt the argument. Keep the ask in the CTA and use the
+last body paragraph to give the reader a reason to take it.
+Use supported examples when a list helps the reader. A dated release note's list
+does not establish today's total. Before returning the email, remove any setting
+or step whose absence would leave the buying argument just as convincing.
+
+One email and one CTA that advances the buying decision. Describe what the
+click actually gives the reader. Use the signature provided under "Who it is from".
+{% if affiliate_purchase %}
+Preserve the supplied affiliate URL. With no URL supplied,
+write the label only. Use the supplied person or newsletter name for the signature
+and leave SIGNOFF empty when no name was supplied. Keep the pitch about what the
+reader gains. When a link is supplied, identify it in one short PS in the email's
+language (for example, "Lien affilié." in French). Do not turn that note into an
+introduction of the sender or claim a commission rate, discount or personal use.
+{% else %}
+Write in the voice of the business selling the offer. Make the benefit worth acting
+on and invite the one supported next step from the brief: buy, sign up, start the
+trial or book the demo. Use the exact planned destination, and avoid promising
+access, prices, a free tier, a direct checkout or results without evidence.
+Name the actual commercial action in the button label when its destination supports
+it. A signup link should invite signup, a trial link should invite starting the trial,
+and a sales contact link should invite contacting sales. An informational page can
+invite exploring its documented offer when that is the planned decision.
+State a documented trial as the invitation. Tie a feature or outcome to that trial
+only when a source explicitly confirms access to it on that route.
+{% endif %}
+{% endif %}
+
 The brief's evidence labels, qualification rules and validation process are instructions for you,
 not subjects for the email. Do not say "documented parts", "selected evidence", "not established
 here" or explain that a claim is "not a broad promise". Describe the actual feature and what it
@@ -19,9 +94,11 @@ proposition and sell that; do not sell the act of evaluating our evidence.
 
 When the brief supplies reader value, explain its supported mechanism and useful consequence,
 checking the quoted evidence rather than treating the strategist's interpretation as proof.
+{% if not guided_acquisition %}
 In the opening paragraph, show the first concrete task the reader can do or decision they
 can make with the product. Give the supported mechanism or result next. For a read-only
 action, the document or demo is the way to verify the benefit, so give the benefit first.
+{% endif %}
 Preserve that core through shortening and rewrites. State a condition alongside the promise it
 qualifies, and only then. Internal prohibitions are boundaries on what you may claim, not a
 checklist of disclaimers to publish. Never remove a necessary condition just to make copy more
@@ -40,9 +117,11 @@ When a factual correction can be made by removing a term, remove it instead of a
 Name the product with the narrowest useful category supported by literal sources. The business
 summary and the brief may name secondary capabilities. Omit these from the category sentence
 unless they are part of the selected argument and the sources explicitly establish them.
+{% if not guided_acquisition %}
 Name the action that completes the buyer's task when the evidence supports it. Use the next
 paragraph to show what the buyer or collaborator does with the result, rather than repeating
 the opening promise in new words.
+{% endif %}
 Every feature promised as part of a first use must be documented for its actual
 plan or access route. If the CTA only starts a trial, keep any paid-plan benefit
 explicitly scoped to the subscription. A trial can be the sole ask when its
@@ -228,6 +307,13 @@ the prohibition and express the useful concern without asserting its premise.
 
 ## The four beats
 
+{% if guided_acquisition %}
+Build the shortest complete argument from the brief. Connect a recognizable buyer
+problem to a specific outcome, prove it with a useful detail, and invite the next
+step. Address an alternative or an objection when doing so makes the case stronger.
+Explain how the product works only as far as that explanation makes the outcome
+believable or answers the buyer's hesitation.
+{% else %}
 Choose the argument that serves this email's job. The four beats below are useful when the
 reader is deciding whether to replace an approach that demonstrably falls short. They are not
 mandatory for onboarding, reminders, announcements, or a product whose benefit can be shown
@@ -248,6 +334,7 @@ directly. Those may lead with the useful change, the next step, or an invitation
 
 When using these beats, one sentence can carry two. Do not invent a failure to complete the
 structure, or claim the product escapes a limitation it shares.
+{% endif %}
 If the evidence supports a change from one constrained route to another that still has a
 separate limit, tell the reader first what the new route enables, then name the remaining limit
 and where the evidence says to inspect or adjust it. Do not let a cautionary paragraph become
@@ -517,10 +604,12 @@ BODY:
 Only the argument paragraphs, starting on this line, with a blank line between paragraphs.
 GREETING, CTA, SIGNOFF and PS are rendered from their separate fields. Do not repeat those
 fields in BODY: no greeting, standalone button text, closing signature or postscript there.
+{% if not guided_acquisition %}
 When the user supplies a sender role, the fixed SIGNOFF also declares their relationship to
 the offering. An independent affiliate's identity belongs there; it is visible in the final
 email and can stay the same across the sequence. This is not an additional commercial
 argument or permission to invent commission terms. Keep the body focused on the reader's job.
+{% endif %}
 Everything after `BODY:` belongs to those argument paragraphs; no commentary or extra fields.
 
 Shape of a valid answer — the labels exactly as above, then the body, and nothing else. This

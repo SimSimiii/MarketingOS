@@ -5,9 +5,10 @@ import httpx
 from app.core.public_http import fetch_page, public_client
 from app.ingestion.documents import RawDocument, SourceType
 from app.ingestion.exceptions import LoaderError
+from app.ingestion.extraction_policy import WEB_EXTRACTION_VERSION
 from app.ingestion.loaders.base import Loader
 from app.ingestion.loaders.html_extract import extract_content
-from app.ingestion.loaders.public_content import content_issues, is_access_wall
+from app.ingestion.loaders.public_content import content_issues, is_access_wall, needs_public_render
 from app.ingestion.loaders.rendered_page import render_public_html
 from app.ingestion.loaders.site_identity import read_identity
 
@@ -36,6 +37,7 @@ class WebsiteLoader(Loader):
             source_type=self.source_type,
             fetched_at=datetime.now(UTC),
             metadata={"title": title, "description": description, "content_issues": content_issues(markdown),
+                      "web_extraction_version": WEB_EXTRACTION_VERSION,
                       "identity": read_identity(html, source).as_metadata()},
         )
 
@@ -52,7 +54,7 @@ class WebsiteLoader(Loader):
         title, _, content = extract_content(response.text)
         if is_access_wall(title, content):
             raise LoaderError("The public page requires access verification; its content was not read", url=url)
-        if self._client is None and content_issues(content):
+        if self._client is None and needs_public_render(response.text, content):
             rendered = await render_public_html(str(response.url), response.text)
             if rendered:
                 return rendered

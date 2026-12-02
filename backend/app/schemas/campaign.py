@@ -8,12 +8,15 @@ from pydantic import (
     StringConstraints,
     computed_field,
     field_serializer,
+    model_validator,
 )
 
 from app.api.public_output import public_output
 from app.core.config import get_settings
 from app.market.qualification import CompanyQualification
 from app.market.relevance import CampaignReadiness, CampaignRecommendation
+from app.marketing.contract import DeliverableKind, parse_contract
+from app.marketing.grounding import absolute_destination
 from app.marketing.intent import CampaignIntent, infer_intent
 from app.marketing.policy import PolicyPreset, StrategyMode
 from app.marketing.render_html import EmailTier, resolve_tier
@@ -21,6 +24,16 @@ from app.marketing.steering import CampaignSteering
 from app.models.enums import AssetType, CampaignStatus, ExecutionStatus
 from app.schemas.linkedin import LinkedInChannel
 from app.schemas.types import UtcDatetime
+
+
+def validate_acquisition_brief(intent: CampaignIntent | None, request: str, cta_url: str | None) -> None:
+    if intent is None or not intent.guided_acquisition:
+        return
+    contract = parse_contract(request)
+    if contract.kind is not DeliverableKind.SINGLE_EMAIL or contract.count != 1:
+        raise ValueError("Guided acquisition produces one email.")
+    if cta_url and (len(cta_url) > 2048 or absolute_destination(cta_url, "") != cta_url):
+        raise ValueError("Enter a complete HTTP or HTTPS link for the email.")
 
 
 class CampaignCreateRequest(BaseModel):
@@ -85,6 +98,13 @@ class CampaignCreateRequest(BaseModel):
     #: a campaign created without it runs exactly as it always did.
     steering: CampaignSteering | None = None
 
+    @model_validator(mode="after")
+    def _validate_acquisition(self) -> "CampaignCreateRequest":
+        validate_acquisition_brief(self.intent, self.request, self.cta_url)
+        if self.intent and self.intent.guided_acquisition and self.channel is not None:
+            raise ValueError("Guided acquisition is an email campaign.")
+        return self
+
 
 class CampaignBriefUpdate(BaseModel):
     """Replace a draft brief while keeping brand, channel and execution policy."""
@@ -100,6 +120,11 @@ class CampaignBriefUpdate(BaseModel):
     sender_name: str | None = Field(default=None, max_length=256)
     sender_role: str | None = Field(default=None, max_length=256)
     cta_url: str | None = Field(default=None, max_length=2048)
+
+    @model_validator(mode="after")
+    def _validate_acquisition(self) -> "CampaignBriefUpdate":
+        validate_acquisition_brief(self.intent, self.request, self.cta_url)
+        return self
 
 
 class CampaignRead(BaseModel):

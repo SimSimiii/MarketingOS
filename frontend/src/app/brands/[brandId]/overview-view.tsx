@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
+import { BrandReportDialog } from "@/components/brand-report-dialog";
 import { positioningSentence } from "./market/positioning-map";
 import { ArrowRight, BookOpen, Compass, Files, Mail, Megaphone, Users } from "lucide-react";
 
@@ -11,7 +13,7 @@ import { BrandSectionHeader } from "../brand-ui";
 import { StatusBadge } from "@/components/status-badge";
 import { StatFigure, StatTile } from "@/components/stat-tile";
 import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, nullIfMissing } from "@/lib/api-client";
 import { timeAgo } from "@/lib/format";
@@ -50,11 +52,19 @@ export function BrandOverviewView() {
 
   return (
     <div className="space-y-6">
-      <BrandSectionHeader title="Overview" description="Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns." />
-      {(brand.website_url || documents.length > 0) && (
-        <FirstCampaignCard key={brandId} brandId={brandId} initialJob={job?.kind === "first_campaign" ? job : null} />
+      <BrandSectionHeader title="Overview" description="Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns." actions={<BrandReportDialog brandId={brandId} />} />
+      <Card>
+        <CardHeader><CardTitle>Promote this offer</CardTitle></CardHeader>
+        <CardContent>
+          <NewCampaignDialog defaultBrandId={brandId}
+            trigger={<Button>Create an acquisition email</Button>} />
+        </CardContent>
+      </Card>
+      {(ours.length === 0 || job?.kind === "first_campaign") && (
+        <FirstCampaignCard key={`first-campaign:${brandId}`} brandId={brandId}
+          initialJob={job?.kind === "first_campaign" ? job : null} />
       )}
-      {base !== null && <DraftReviewCard key={brandId} brandId={brandId} initialJob={review} />}
+      {base !== null && <DraftReviewCard key={`draft-review:${brandId}`} brandId={brandId} initialJob={review} />}
       <div className="rise-stagger grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {[
           { label: "Sources", value: documents.length, href: `/brands/${brandId}/knowledge`, hint: "Manage your material", icon: Files },

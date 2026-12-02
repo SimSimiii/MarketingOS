@@ -11,6 +11,7 @@ from app.core.public_http import fetch_page, public_client
 from app.ingestion.exceptions import LoaderError
 from app.ingestion.loaders.site_identity import read_identity
 from app.knowledge.store import ArtifactScope, ArtifactStore
+from app.marketing.steering import acquisition_angles
 from app.models.background_job import BackgroundJob
 from app.models.brand import Brand
 from app.models.campaign import Campaign
@@ -284,6 +285,7 @@ def get_knowledge(
         segments=[segment.name for segment in artifacts.audience.segments],
         gaps=[f"{gap.missing} - {gap.impact}" for gap in artifacts.gaps.unanswered],
         voice_learned=artifacts.voice.learned,
+        acquisition_angles=acquisition_angles(artifacts),
         artifacts=artifacts.model_dump(mode="json"),
     )
 

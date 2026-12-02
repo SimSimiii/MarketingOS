@@ -84,7 +84,9 @@ class GateReport(BaseModel):
 
 
 
-def mechanical_gate(email: Email, merge_fields: tuple[str, ...] | list[str] = ()) -> GateReport:
+def mechanical_gate(
+    email: Email, merge_fields: tuple[str, ...] | list[str] = (), *, require_sign_off: bool = True,
+) -> GateReport:
     """Only envelope completeness and explicit merge-field configuration block.
 
     Word counts, capitals, lexical similarity and claim/plan matching need a
@@ -92,7 +94,7 @@ def mechanical_gate(email: Email, merge_fields: tuple[str, ...] | list[str] = ()
     """
     issues = [GateIssue(gate="format", detail=f"The {name} field is empty.")
               for name in ("subject", "preview_text", "greeting", "body", "call_to_action", "sign_off")
-              if not getattr(email, name).strip()]
+              if not getattr(email, name).strip() and (name != "sign_off" or require_sign_off)]
     allowed = {name.lower() for name in merge_fields}
     for match in _MERGE_TAG_RE.finditer(render_review(email)):
         if (match.group(1) or match.group(2) or "").lower() not in allowed:

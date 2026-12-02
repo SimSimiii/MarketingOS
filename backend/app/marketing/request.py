@@ -1,5 +1,11 @@
 from dataclasses import dataclass
 
+from app.marketing.contract import (
+    DeliverableContract,
+    acquisition_contract,
+    linkedin_contract,
+    parse_contract,
+)
 from app.marketing.intent import CampaignIntent, infer_intent
 from app.marketing.render_html import EmailTier
 from app.marketing.steering import CampaignSteering
@@ -66,6 +72,13 @@ class CampaignRequest:
     def effective_intent(self) -> CampaignIntent:
         return self.intent or infer_intent(self.request)
 
+    def deliverable_contract(self) -> DeliverableContract:
+        if self.channel:
+            return linkedin_contract()
+        if self.effective_intent.guided_acquisition:
+            return acquisition_contract()
+        return parse_contract(self.request)
+
     @property
     def sender(self) -> str:
         if self.sender_name and self.sender_role:
@@ -76,6 +89,8 @@ class CampaignRequest:
         lines = [f"Campaign: {self.name}", self.effective_intent.render()]
         if self.product_description:
             lines.append(f"What the user says the product is: {self.product_description}")
+        if self.effective_intent.guided_acquisition and self.product_url:
+            lines.append(f"Offer page to promote: {self.product_url}")
         if self.target_market:
             lines.append(f"Who the user says they are targeting: {self.target_market}")
         if self.goals:

@@ -424,6 +424,9 @@ class AudienceSegment(BaseModel):
     buyer_role: str = ""
     user_role: str = ""
     current_alternative: str = ""
+    # Acquisition uses this to distinguish migration from an incumbent from
+    # upgrades for people already using the product being sold.
+    own_product_usage: Literal["unknown", "not_required", "required"] = "unknown"
     assessment: MapAssessment = Field(default_factory=MapAssessment)
     kind: SegmentKind = SegmentKind.CORE
     #: Who put this buyer on the map. The same distinction the rival list

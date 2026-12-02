@@ -217,10 +217,28 @@ export function createApi(auth: AuthSource) {
     }
   }
 
+  async function file(path: string, retry = true): Promise<Blob> {
+    const response = await fetch(`${API_URL}${path}`, { cache: "no-store", headers: await auth.header() });
+    if (response.status === 401) {
+      if (retry && await auth.refresh?.()) return file(path, false);
+      throw new UnauthorizedError(await errorMessage(response));
+    }
+    if (!response.ok) throw new ApiError(await errorMessage(response), response.status);
+    return response.blob();
+  }
+
   return {
     /** Forget every reused GET answer - for a Refresh button, which means
      * "ask the server", not "show me what you had". */
     invalidate: () => recent.clear(),
+
+    reportOptions: (brandId: string, audience?: string) => request<ApiSchemas["ReportAvailability"]>(
+      `/brands/${brandId}/reports/options${audience ? `?audience=${encodeURIComponent(audience)}` : ""}`),
+    listReports: (brandId: string, offset = 0) => request<ApiSchemas["BrandReportRead"][]>(`/brands/${brandId}/reports?limit=25&offset=${offset}`),
+    createReport: (brandId: string, options: ApiSchemas["ReportOptions"]) => request<ApiSchemas["BrandReportRead"]>(
+      `/brands/${brandId}/reports`, { method: "POST", body: JSON.stringify(options) }),
+    downloadReport: (brandId: string, reportId: string, format: "pdf" | "md") => file(
+      `/brands/${brandId}/reports/${reportId}/download?format=${format}`),
 
     listRecentLinkedInRuns: () => request<LinkedInRun[]>("/linkedin/runs"),
     listLinkedInRuns: (brandId: string) => request<LinkedInRun[]>(`/market/${brandId}/linkedin/runs`),

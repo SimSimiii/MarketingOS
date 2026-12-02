@@ -20,6 +20,17 @@ from app.marketing.contract import DeliverableContract
 from app.marketing.intent import CampaignIntent
 
 
+class EssentialProof(BaseModel):
+    evidence_ids: list[str] = Field(min_length=1)
+    purpose: str = Field(min_length=1)
+
+
+class BuyerTrigger(BaseModel):
+    text: str
+    source_quotes: dict[str, str]
+    qualification: str = ""
+
+
 class ValueCase(BaseModel):
     """Proposed reader value, not new factual authority.
 
@@ -28,16 +39,22 @@ class ValueCase(BaseModel):
     """
 
     reader_benefit: str = ""
+    buyer_situation: str = ""
     mechanism: str = ""
     evidence_ids: list[str] = Field(default_factory=list)
     decision_conditions: list[str] = Field(default_factory=list)
+    essential_proofs: list[EssentialProof] = Field(default_factory=list)
+    buyer_trigger_id: str = ""
+    buyer_trigger: BuyerTrigger | None = None
 
     def for_evidence(self, allowed: set[str]) -> "ValueCase":
         # All dependencies are necessary: never keep a benefit with just the
         # surviving half of its support after normalization or user exclusions.
         if not self.reader_benefit.strip() or not self.evidence_ids or not set(self.evidence_ids) <= allowed:
             return ValueCase()
-        return self
+        return self.model_copy(update={"essential_proofs": [
+            proof for proof in self.essential_proofs if set(proof.evidence_ids) <= allowed
+        ]})
 
     def render(self, allowed: set[str]) -> str:
         value = self.for_evidence(allowed)
@@ -45,7 +62,17 @@ class ValueCase(BaseModel):
             return ""
         return (
             "Reader value to explain (proposed interpretation; verify against quoted evidence): "
-            + value.reader_benefit + "\nSupporting evidence: " + ", ".join(value.evidence_ids)
+            + value.reader_benefit
+            + (f"\nPossible buying situation (illustration, never a fact about the recipient): "
+               f"{value.buyer_situation}" if value.buyer_situation else "")
+            + (f"\nReason to act in this audience: {value.buyer_trigger.text}"
+               f"\nAudience sources: {value.buyer_trigger.source_quotes}"
+               f"\nAudience source qualification: {value.buyer_trigger.qualification or 'none recorded'}"
+               "\nKeep the recognizable reason to act legible. Use conditional framing for the reader."
+               if value.buyer_trigger else "")
+            + "\nSupporting evidence: " + ", ".join(value.evidence_ids)
+            + "".join(f"\nEssential proof [{', '.join(proof.evidence_ids)}] - {proof.purpose}"
+                      for proof in value.essential_proofs)
             + "\nConcrete operation that makes this useful: " + (value.mechanism or "check assigned quotations")
             + "\nConditions to check for the specific promise made in the draft: "
             + ("; ".join(value.decision_conditions) or "none identified; still check source conditions")
@@ -184,6 +211,10 @@ class EmailBrief(PropositionLinks):
 
     position: int = 1
     user_request: str = ""
+    affiliate_purchase: bool = False
+    own_offer_acquisition: bool = False
+    declared_sender: str = ""
+    merchant_offer_url: str = ""
     #: Pinned by normalization from the selected audience, never chosen by the
     #: planner or changed by switching to another proposition.
     target_audience: str = ""
@@ -452,6 +483,15 @@ class EmailBrief(PropositionLinks):
         return f"#{self.position} {self.single_idea or self.job}"
 
 
+class AcquisitionOpportunity(BaseModel):
+    """A possible buying argument, with references to the facts it depends on."""
+
+    buyer_situation: str
+    reader_benefit: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+
+
 class CampaignBrief(BaseModel):
     """What this campaign says, to whom, in what order."""
 
@@ -504,6 +544,7 @@ class CampaignBrief(BaseModel):
     #: How the sequence escalates from first to last.
     arc: str = ""
     sequence_rationale: str = ""
+    acquisition_opportunities: list[AcquisitionOpportunity] = Field(default_factory=list)
     emails: list[EmailBrief] = Field(default_factory=list)
     #: Anything about voice this campaign needs beyond the brand's default.
     voice_notes: str = ""

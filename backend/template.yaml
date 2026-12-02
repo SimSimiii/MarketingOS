@@ -211,6 +211,7 @@ Resources:
           AI_BILLING: api
           CAMPAIGN_WORKFLOW_ARN: !Ref CampaignWorkflow
           BACKGROUND_FUNCTION_NAME: !Ref BackgroundFunction
+          REPORT_BUCKET: !Ref ReportBucket
       MemorySize: !Ref ApiMemorySize
       Timeout: !Ref ApiTimeout
       VpcConfig: !If
@@ -223,6 +224,14 @@ Resources:
         - AWSLambdaVPCAccessExecutionRole
         - LambdaInvokePolicy:
             FunctionName: !Sub 'marketingos-background-${Environment}'
+        - Statement:
+            Effect: Allow
+            Action: [s3:GetObject, s3:PutObject]
+            Resource: !Sub '${ReportBucket.Arn}/reports/*'
+        - Statement:
+            Effect: Allow
+            Action: s3:ListBucket
+            Resource: !GetAtt ReportBucket.Arn
         - Statement:
             Effect: Allow
             Action: states:StartExecution
@@ -590,6 +599,44 @@ Resources:
     Properties:
       LogGroupName: !Sub '/aws/lambda/marketingos-background-${Environment}'
       RetentionInDays: !Ref LogRetentionDays
+
+  ReportBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireRegenerableReportFiles
+            Status: Enabled
+            Prefix: reports/
+            ExpirationInDays: 90
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  ReportBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReportBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt ReportBucket.Arn, !Sub '${ReportBucket.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
 
   ApiErrorAlarm:
     Type: AWS::CloudWatch::Alarm

@@ -1,9 +1,25 @@
 # Audit réel depuis une URL principale
 
+Le périmètre produit actuel est **uniquement l'anglais**. Rédiger les briefs et
+générer les emails de validation en anglais, même si la conversation est en
+français. Le multilingue est différé ; son absence ne constitue pas un défaut
+du périmètre actuel. Ne tester une autre langue qu'après réouverture explicite
+de ce périmètre par l'utilisateur.
+
 Procédure de référence pour tester MarketingOS sans constituer les sources à sa
 place. Utiliser le skill `.agents/skills/campaign-optimization/SKILL.md` et les
 fichiers `case.json`, `state.json`, `journal.md` du cas. Ne jamais confondre une
 évaluation indépendante des pages publiques avec des données fournies au générateur.
+
+Tout verdict de vendabilité porte sur le parcours complet. Exécuter la collecte,
+la compilation Knowledge, la dérivation des capacités, le scan concurrentiel et
+de positionnement, la carte des audiences, puis la recherche et le dossier de
+pertinence de l’audience retenue. Générer ensuite l’email d’acquisition pour cette
+même audience et contrôler l’export. Relever dans la trace l’identifiant et la
+fraîcheur du dossier utilisé ainsi que les preuves reprises dans le brief et
+l’email. Un retest peut réutiliser les étapes courantes déjà capturées du même
+parcours. Indiquer ces réutilisations. Une rédaction isolée ou un parcours où
+le dossier manque reste un diagnostic.
 
 Les commandes suivantes partent de la racine du dépôt, sur Windows. Le serveur
 doit répondre à `GET http://localhost:8000/api/health`. Utiliser les configurations
@@ -20,6 +36,11 @@ la recommandation déclenchent une vérification officielle bornée. Une fois
 l’audience jugée compatible, le parcours enregistre le brief d’un email
 en mode Fast et rend la main pour vérifier la cible avant la génération.
 Si la préparation s’arrête, les étapes enregistrées peuvent être réutilisées.
+La sélection conserve en priorité un dossier courant autorisant l'email. Sinon,
+elle privilégie les audiences dont la compatibilité produit est déjà soutenue,
+avant les hypothèses inconnues, tout en gardant le classement de marché dans
+chaque groupe et la limite de deux audiences examinées. Cette priorité utilise
+les états établis par l'analyse ; elle ne transforme pas une hypothèse en preuve.
 Le dossier resserré conserve le niveau Deep pour la décision de pertinence.
 Pour une audience proposée automatiquement, le même appel distingue désormais
 la compatibilité de toute la cible et un `first_email_scope` répondant à la

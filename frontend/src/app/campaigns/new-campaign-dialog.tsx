@@ -79,7 +79,7 @@ const TONE_INSTRUCTIONS: Record<Tone, string> = {
   urgent: "Urgent and aggressive - direct, high-stakes, creates real pressure to act now.",
 };
 
-type ContentType = "cart_recovery" | "launch_email" | "linkedin_message" | "custom_email";
+type ContentType = "acquisition" | "linkedin_message" | "custom_email";
 
 const TIER_LABELS: Record<EmailTier, string> = {
   plain: "Plain - typography only, looks like a person wrote it",
@@ -101,8 +101,7 @@ const TIER_LABELS: Record<EmailTier, string> = {
 //: no tier and lets render_html.resolve_tier answer.
 const TIER_FOR_TYPE: Record<ContentType, EmailTier | null> = {
   custom_email: null,
-  cart_recovery: "branded",
-  launch_email: "branded",
+  acquisition: "plain",
   //: Never rendered - a LinkedIn message is pasted into a message box, where
   //: there is no HTML to tier. Present because the map is exhaustive.
   linkedin_message: "plain",
@@ -113,14 +112,11 @@ const TIER_FOR_TYPE: Record<ContentType, EmailTier | null> = {
 //: "exactly 3 emails" / "exactly 1 email" are not decorative, they are what
 //: makes the run produce the right number of deliverables.
 const CONTENT_TEMPLATES: Record<Exclude<ContentType, "custom_email">, string> = {
-  cart_recovery:
-    "Write exactly 3 emails for an abandoned cart recovery sequence: a friendly reminder " +
-    "sent shortly after checkout was left incomplete, a follow-up that handles the most " +
-    "likely reason they hesitated, and a final, honest push to come back and complete the " +
-    "purchase.",
-  launch_email:
-    "Write exactly 1 email announcing the launch of this product to people who have not " +
-    "bought it yet - make the case for why it matters now and what to do next.",
+  acquisition:
+    "Write exactly 1 acquisition email to win new customers for this offer. " +
+    "Give prospective buyers one compelling, source-backed reason to choose the offer. " +
+    "Lead with a recognizable problem, show the buyer's gain and address a relevant hesitation. " +
+    "Invite one commercial next step that leads toward a purchase.",
   //: Read by nothing: a LinkedIn campaign's contract comes from its channel,
   //: not from this sentence (see app.marketing.contract.linkedin_contract).
   //: It is still what the Strategist is briefed from and what the run is
@@ -145,9 +141,14 @@ function normalizeSource(value: string): string {
   return withoutScheme.replace(/\/+$/, "");
 }
 
-function buildRequest(type: ContentType, tone: Tone, count: number, brief: string): string {
+function buildRequest(type: ContentType, tone: Tone, count: number, brief: string, language: string): string {
   const request = type === "custom_email" ? customEmailRequest(count, brief) : CONTENT_TEMPLATES[type];
-  return `${request}\n\nTone of voice: ${TONE_INSTRUCTIONS[tone]}`;
+  const directions = type === "acquisition" && brief.trim() ? `\n\nYour directions: ${brief.trim()}` : "";
+  const outputLanguage = type === "acquisition" ? `\n\nEmail language: ${language.trim() || "English"}.` : "";
+  const toneInstruction = type === "acquisition" && tone === "urgent"
+    ? "Direct and energetic. Tie urgency to a verified reason to act now."
+    : TONE_INSTRUCTIONS[tone];
+  return `${request}${outputLanguage}${directions}\n\nTone of voice: ${toneInstruction}`;
 }
 
 function audienceKey(value: string): string {
@@ -198,6 +199,8 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   const [submitting, setSubmitting] = useState(false);
   const [name, setName] = useState("");
   const [customBrief, setCustomBrief] = useState("");
+  const [acquisitionLanguage, setAcquisitionLanguage] = useState("");
+  const [affiliateOffer, setAffiliateOffer] = useState(false);
   const [emailCount, setEmailCount] = useState(1);
   const [productDescription, setProductDescription] = useState("");
   const [productUrl, setProductUrl] = useState("");
@@ -252,6 +255,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   //: it a branded email renders a styled link rather than a button, because a
   //: button that goes nowhere is worse than no button.
   const [ctaUrl, setCtaUrl] = useState("");
+  const [angleId, setAngleId] = useState("");
   //: Null until the user picks one, so each deliverable's own default
   //: applies - see TIER_FOR_TYPE. A stored choice would quietly make every
   //: later campaign look like the first one they made.
@@ -321,6 +325,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
       if (prefill.targetMarket) setAudienceSegment(CUSTOM_AUDIENCE);
       setGoals(prefill.goals ?? "");
       setCampaignIntent(prefill.intent ?? null);
+      setAffiliateOffer(prefill.intent?.affiliate_purchase ?? false);
       setSenderName(prefill.senderName ?? "");
       setSenderRole(prefill.senderRole ?? "");
       if (prefill.linkedinUrl) {
@@ -345,6 +350,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
     setSegments([]);
     setAudienceData(null);
     setProspectChoice(NO_PROSPECT);
+    setAngleId("");
     // A typed description belongs to the campaign, not to the brand, so
     // changing brand keeps it. A *mapped* segment belongs to the brand that
     // was mapped, and cannot survive the switch.
@@ -407,6 +413,8 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
 
   function reset() {
     setCustomBrief("");
+    setAcquisitionLanguage("");
+    setAffiliateOffer(false);
     setEmailCount(1);
     ++knowledgeRequestId.current;
     setName("");
@@ -436,13 +444,20 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
     setAudienceSegment(NO_SEGMENT);
     setProspectChoice(NO_PROSPECT);
     setCtaUrl("");
+    setAngleId("");
     setEmailTier(null);
     setForceRecompile(true);
     if (fileInput.current) fileInput.current.value = "";
   }
 
   function validate(type: ContentType): string | null {
-    if (!name.trim()) return "Give the campaign a name.";
+    if (type !== "acquisition" && !name.trim()) return "Give the campaign a name.";
+    if (type === "acquisition" && brandChoice === NO_BRAND && !productUrl.trim() && files.length === 0) {
+      return "Choose a brand or add the page or file that describes the offer.";
+    }
+    if (type === "acquisition" && campaignIntent?.reader_relationship === "customer") {
+      return "Choose a relationship with prospective buyers for acquisition.";
+    }
     if (brandChoice === NEW_BRAND && !newBrandName.trim()) return "Name the new brand.";
     if (type === "custom_email") {
       try { customEmailRequest(emailCount, customBrief); }
@@ -467,6 +482,9 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
     }
     setSubmitting(true);
     try {
+      const guided = type === "acquisition";
+      const affiliate = guided && affiliateOffer;
+      const angle = guided ? selectedAngle : undefined;
       let brandId: string | null = null;
       if (brandChoice === NEW_BRAND) {
         const brand = await api.createBrand({
@@ -479,8 +497,8 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
       }
 
       const campaign = await api.createCampaign({
-        name: name.trim(),
-        request: buildRequest(type, tone, emailCount, customBrief),
+        name: name.trim() || `${brands.find((brand) => brand.id === brandId)?.name || newBrandName.trim() || "New customer"} acquisition`,
+        request: buildRequest(type, tone, emailCount, customBrief, acquisitionLanguage),
         product_description: productDescription.trim(),
         product_url: productUrl || null,
         // One question, one answer: whichever half of the control was used
@@ -488,15 +506,21 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
         // which of two audiences the user meant.
         target_market:
           audienceSegment === CUSTOM_AUDIENCE ? targetMarket.trim() || null : null,
-        goals: goals.trim() || null,
+        goals: affiliate ? null : goals.trim() || null,
         intent: {
           ...campaignIntent,
-          objective: type === "launch_email" ? "announcement" : type === "cart_recovery" ? "recovery" : type === "linkedin_message" ? "acquisition" : campaignIntent?.objective ?? "custom",
+          objective: guided || type === "linkedin_message" ? "acquisition" : campaignIntent?.objective ?? "custom",
+          affiliate_purchase: affiliate,
+          own_offer_acquisition: guided && !affiliate,
           objective_source: "user",
-          reader_relationship: campaignIntent?.reader_relationship ?? "unknown",
+          reader_relationship: campaignIntent?.reader_relationship ?? (guided ? "prospect" : "unknown"),
           relationship_source: campaignIntent?.relationship_source ?? "user",
-          desired_action: goals.trim(),
+          desired_action: affiliate ? "Buy the merchant offer through the affiliate link" : goals.trim(),
         },
+        steering: angle ? {
+          items: [{ id: angle.id, choice: "include" }],
+          instructions: [{ text: "Build the main buying argument around the selected evidence if it supports this offer and audience." }],
+        } : null,
         sender_name: senderName || null,
         sender_role: senderRole || null,
         brand_id: brandId,
@@ -570,7 +594,6 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   }
 
   const usingExistingBrand = brandChoice !== NO_BRAND && brandChoice !== NEW_BRAND;
-  const selectedSegment = segments.find((segment) => segment.name === audienceSegment);
   const selectedProspects = (audienceData?.prospects ?? []).filter(
     (prospect) => prospect.segment === audienceSegment && prospect.status !== "dismissed",
   );
@@ -581,6 +604,19 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
     (item) => audienceKey(item.audience_name) === audienceKey(audienceSegment),
   );
   const recommendation = selectedRelevance?.dossier?.recommendation ?? null;
+  const currentDossier = !productUrl.trim() && !forceRecompile && selectedRelevance?.status === "current"
+    && (recommendation?.readiness === "GO" || recommendation?.readiness === "GO_NARROW")
+    ? selectedRelevance.dossier
+    : null;
+  const approvedIds = new Set(currentDossier?.recommendation?.allowed_evidence_ids ?? []);
+  const angleOptions = currentDossier?.ranked_relevance
+    .filter((item) => item.band === "LEAD" && approvedIds.has(item.evidence_id))
+    .flatMap((item) => {
+      const fact = currentDossier.evidence.find((entry) => entry.id === item.evidence_id);
+      return fact ? [{ id: `evidence:${fact.id}`, label: fact.claim, detail: item.why }] : [];
+    })
+    .slice(0, 3) ?? [];
+  const selectedAngle = angleOptions.find((option) => option.id === angleId);
   const mappedAudienceSelected =
     audienceSegment !== NO_SEGMENT && audienceSegment !== CUSTOM_AUDIENCE;
   const audienceNeedsOverride =
@@ -635,7 +671,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
           <FormSection title="Campaign">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="name">Campaign name</Label>
+                <Label htmlFor="name">Campaign name <span className="text-muted-foreground">(optional for acquisition)</span></Label>
                 <Input id="name" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
 
@@ -648,6 +684,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                   onValueChange={(value) => {
                     if (!value) return;
                     brandTouched.current = true;
+                    setAngleId("");
                     handleBrandChange(value);
                   }}
                   items={[
@@ -691,7 +728,34 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
             </div>
           </FormSection>
 
-          <FormSection title="Your own email campaign (optional)">
+          <FormSection title="Acquisition">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="acquisition-offer">What are you selling?</Label>
+                <select id="acquisition-offer" className="w-full rounded-md border bg-background p-2 text-sm"
+                  value={affiliateOffer ? "affiliate" : "own"} onChange={(event) => setAffiliateOffer(event.target.value === "affiliate")}>
+                  <option value="own">My own product or service</option>
+                  <option value="affiliate">An affiliate offer</option>
+                </select>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="cta-url">{affiliateOffer ? "Affiliate link" : "Purchase, signup or demo link"}</Label>
+                <Input id="cta-url" type="url" value={ctaUrl} onChange={(e) => setCtaUrl(e.target.value)}
+                  placeholder={affiliateOffer ? "https://merchant.example/offer?ref=you" : "https://your-brand.example/signup"} />
+                <p className="text-xs text-muted-foreground">{affiliateOffer
+                  ? "You can save a draft without a link and add it before sending."
+                  : "Optional. Leave blank to use a documented destination for your offer."}</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="acquisition-language">Email language</Label>
+                <Input id="acquisition-language" value={acquisitionLanguage} maxLength={60}
+                  onChange={(event) => setAcquisitionLanguage(event.target.value)} placeholder="English" />
+              </div>
+            </div>
+          </FormSection>
+
+          <details className="rounded-md border p-4">
+            <summary className="cursor-pointer font-medium">Write your own brief or add directions</summary>
             <div className="space-y-2">
               <Label htmlFor="custom_brief">What should the emails do?</Label>
               <Textarea id="custom_brief" rows={3} value={customBrief}
@@ -699,14 +763,13 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                 placeholder="For example: help opted-in readers decide whether our membership suits their visits. Explain the benefits, then answer a buying concern."
                 aria-describedby="custom_brief_hint" />
               <p id="custom_brief_hint" className="text-xs text-muted-foreground">
-                Describe the purpose, language and constraints. Use Custom emails below to follow this brief.
-                The other buttons use their own launch, cart or LinkedIn brief.
+                Add directions to the acquisition email, or use Custom emails for your own format.
               </p>
               <Label htmlFor="email_count">Number of emails</Label>
               <Input id="email_count" type="number" min={1} max={12} step={1}
                 value={emailCount} onChange={(event) => setEmailCount(Number(event.target.value))} />
             </div>
-          </FormSection>
+          </details>
 
           <FormSection title="Who it is for">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -718,6 +781,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                     if (!value) return;
                     setAudienceSegment(value);
                     setProspectChoice(NO_PROSPECT);
+                    setAngleId("");
                   }}
                 >
                   <SelectTrigger id="audience" className="w-full">
@@ -727,7 +791,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                     <SelectValue>
                       {(value: string) =>
                         value === NO_SEGMENT
-                          ? "Whoever your own material describes"
+                          ? "Recommend a buyer"
                           : value === CUSTOM_AUDIENCE
                             ? "Let me describe them"
                             : value
@@ -735,7 +799,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={NO_SEGMENT}>Whoever your own material describes</SelectItem>
+                    <SelectItem value={NO_SEGMENT}>Recommend a buyer</SelectItem>
                     {segments.map((segment) => (
                       <SelectItem key={segment.name} value={segment.name}>
                         {segment.name} — {segment.assessment.priority === "explore_first" ? "Explore first" : segment.assessment.priority === "incompatible" ? "Incompatible" : "Hypothesis"}
@@ -760,9 +824,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                   {audienceSegment === CUSTOM_AUDIENCE
                     ? "What you write here outranks what the compiler inferred — you know something about this campaign that no crawl of your site could."
                     : audienceSegment !== NO_SEGMENT
-                      ? selectedSegment?.angle
-                        ? `The copy will open on: ${selectedSegment.angle}`
-                        : "The whole sequence will be planned against this buyer."
+                      ? "The brief will use this buyer and any current research for this audience."
                       : usingExistingBrand && segments.length === 0
                         ? "Nobody has mapped this brand's audience yet. Market → Audience finds the buyers your own site does not name, and they show up in this list."
                         : "Every email will be planned against the buyer your website names — the opening line, the objection it answers, and the reader who grades every draft."}
@@ -834,6 +896,27 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                   )}
                 </div>
               )}
+              {currentDossier?.orientation && (
+                <div className="space-y-2 sm:col-span-2">
+                  <p className="text-sm font-medium">Recommended buying argument</p>
+                  <p className="text-sm text-muted-foreground">{currentDossier.orientation}</p>
+                  {angleOptions.length > 0 && (
+                    <>
+                      <Label htmlFor="acquisition-angle">Emphasize a supporting point (optional)</Label>
+                      <select id="acquisition-angle" className="w-full rounded-md border bg-background p-2 text-sm"
+                        value={selectedAngle?.id ?? ""} onChange={(event) => setAngleId(event.target.value)}>
+                        <option value="">Use the recommendation</option>
+                        {angleOptions.map((option) => (
+                          <option key={option.id} value={option.id}>{option.label}</option>
+                        ))}
+                      </select>
+                      {selectedAngle?.detail && (
+                        <p className="text-xs text-muted-foreground">{selectedAngle.detail}</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </FormSection>
 
@@ -877,7 +960,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
 
               <div className="space-y-2">
                 <Label htmlFor="product_url">
-                  {usingExistingBrand ? "Add another page (optional)" : "Product URL (optional)"}
+                  {usingExistingBrand ? "Merchant offer page (optional)" : "Merchant offer page"}
                 </Label>
                 <Input
                   id="product_url"
@@ -1025,24 +1108,6 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                 </p>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="cta-url">Where the button goes (optional)</Label>
-                <Input
-                  id="cta-url"
-                  type="url"
-                  list="brand-cta-options"
-                  placeholder="https://yourproduct.com/cart"
-                  value={ctaUrl}
-                  onChange={(e) => setCtaUrl(e.target.value)}
-                />
-                <datalist id="brand-cta-options">
-                  {brandKnowledge?.artifacts.offer.calls_to_action.filter((action) => action.url?.startsWith("http"))
-                    .map((action, index) => <option key={index} value={action.url ?? ""}>{action.label}</option>)}
-                </datalist>
-                <p className="text-xs text-muted-foreground">
-                  Choose a saved action or enter the exact destination. A single activation email with a saved action can use the direct approach.
-                </p>
-              </div>
             </div>
           </FormSection>
 
@@ -1106,38 +1171,18 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
               Manage sources in a new tab
             </Button>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <Button type="button" size="lg"
+              className="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-xs sm:px-3 sm:py-3 sm:text-sm"
+              disabled={submitting} onClick={() => handleGenerate("acquisition")}>
+              <span className="font-semibold">Create an acquisition email</span>
+              <span className="text-[11px] font-normal opacity-80 sm:text-xs">1 email to win customers for your offer or a partner offer</span>
+            </Button>
+            <Button type="button" size="lg" variant="outline"
               className="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-xs sm:px-3 sm:py-3 sm:text-sm"
               disabled={submitting} onClick={() => handleGenerate("custom_email")}>
               <span className="font-semibold">Custom emails</span>
               <span className="text-[11px] font-normal opacity-80 sm:text-xs">{emailCount} email{emailCount === 1 ? "" : "s"} · your brief</span>
-            </Button>
-            <Button
-              type="button"
-              size="lg"
-              variant="outline"
-              className="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-xs sm:px-3 sm:py-3 sm:text-sm"
-              disabled={submitting}
-              onClick={() => handleGenerate("cart_recovery")}
-            >
-              <span className="font-semibold">
-                Abandoned Cart Sequence
-              </span>
-              <span className="text-[11px] font-normal opacity-80 sm:text-xs">3 emails</span>
-            </Button>
-            <Button
-              type="button"
-              size="lg"
-              variant="outline"
-              className="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-xs sm:px-3 sm:py-3 sm:text-sm"
-              disabled={submitting}
-              onClick={() => handleGenerate("launch_email")}
-            >
-              <span className="font-semibold">
-                Launch Email
-              </span>
-              <span className="text-[11px] font-normal opacity-80 sm:text-xs">1 email</span>
             </Button>
 
           </div>

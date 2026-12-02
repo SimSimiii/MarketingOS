@@ -106,6 +106,7 @@ export interface CampaignCreateRequest {
    * on this form still applies: the run plans with the same Strategist
    * against the same audience before a word is written. */
   channel?: import("./api-schema").ApiSchemas["LinkedInChannel"] | null;
+  steering?: CampaignSteering | null;
 }
 
 /** A business whose knowledge is compiled once and reused by every campaign
@@ -280,6 +281,7 @@ export interface BrandKnowledge {
   gaps: string[];
   voice_learned: boolean;
   artifacts: KnowledgeArtifactsDetail;
+  acquisition_angles?: import("./api-schema").ApiSchemas["SteeringOption"][];
 }
 
 /** Which shelf of the knowledge base a fact sits on - the department of the

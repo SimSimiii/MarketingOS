@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from time import monotonic
@@ -14,7 +15,9 @@ from app.ai.base import AIProvider
 from app.auth.principal import Principal
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
 from app.market.audience_research import research_from_map
+from app.market.demand import AudienceSegment
 from app.market.relevance import CampaignReadiness, recommendation_for_request
+from app.marketing.intent import CampaignIntent
 from app.models.brand import Brand
 from app.models.user import User
 from app.runtime.model_session import RoleCall
@@ -38,6 +41,22 @@ logger = logging.getLogger(__name__)
 # in the homepage audit. Keep a finite pass without forcing a second launch
 # before the saved recommendation can be assessed.
 _PREPARATION_SECONDS = 900
+_DRAFT_READINESS = {CampaignReadiness.GO, CampaignReadiness.GO_NARROW}
+
+
+def _requires_existing_use(segment: AudienceSegment, brand_name: str) -> bool:
+    usage = segment.own_product_usage
+    if usage != "unknown":
+        return usage == "required"
+    # Saved maps predate the structured field. Recognize a named account or
+    # plan actually already held in the segment name, not example workflows,
+    # optional signals, or accounts with a competitor.
+    brand = re.escape(brand_name.strip())
+    return bool(brand and re.search(
+        rf"\b(?:whose|with (?:an?|their))\s+(?:(?:free|paid|existing)\s+)?{brand}"
+        r"\s+(?:free\s+|paid\s+)?(?:account|plan|subscription|workspace|trial)\b",
+        segment.name, re.IGNORECASE,
+    ))
 
 
 class _StageProgress(JobStatus):
@@ -130,26 +149,35 @@ async def prepare_first_campaign(
                 demand = market.demand(brand_id)
             if demand is None:
                 raise MarketError("No audience map was saved.")
+            upgrade_audiences = {item.name for item in demand.ranked
+                                 if _requires_existing_use(item, brand.name)}
+            if upgrade_audiences:
+                status.say("Keeping existing users as a separate upgrade opportunity.")
             candidates = [
                 item for item in demand.ranked
-                if item.assessment.compatibility != "incompatible"
+                if item.name not in upgrade_audiences and item.assessment.compatibility != "incompatible"
                 and (demand.admission_for(item, allow_topic_research=True).researchable
                      or research_from_map(item, demand.source_cache) is not None)
             ]
 
-            def current_fit_first(item) -> int:
+            def current_fit_first(item) -> tuple[int, int]:
                 receipt = market.relevance_status(brand_id, item.name)
                 ready = (receipt.status == "current" and receipt.dossier is not None
                          and receipt.dossier.recommendation is not None
-                         and recommendation_for_request(receipt.dossier, request).readiness in {
-                             CampaignReadiness.GO, CampaignReadiness.GO_NARROW,
-                         })
-                return 0 if ready else 1
+                         and recommendation_for_request(receipt.dossier, request).readiness in _DRAFT_READINESS)
+                return (0 if ready else 1,
+                        0 if item.assessment.compatibility == "supported" else 1)
 
             # A ready, source-backed recommendation beats repurchasing research
             # for a higher-ranked but still unverified audience hypothesis.
+            # Otherwise spend the two-audience budget on known product fit
+            # before unresolved hypotheses, retaining market rank within each group.
             candidates = sorted(candidates, key=current_fit_first)[:2]
             if not candidates:
+                if upgrade_audiences and len(upgrade_audiences) == len(demand.ranked):
+                    finish("The saved audiences already use this offer. Review audiences for a new-buyer "
+                           "opportunity before preparing an acquisition email.")
+                    return
                 first = demand.ranked[0] if demand.ranked else None
                 why = demand.admission_for(first).reasons[:1] if first else []
                 finish(
@@ -157,7 +185,8 @@ async def prepare_first_campaign(
                 )
                 return
             recovery_attempted = False
-            for candidate in candidates:
+            previous_block = ""
+            for index, candidate in enumerate(candidates):
                 check_time()
                 status.audience = candidate.name
                 research = market.store.latest_research(brand_id, candidate.name)
@@ -185,9 +214,7 @@ async def prepare_first_campaign(
                 saved_scope = getattr(receipt.dossier, "first_email_scope", None)
                 decision_question = (saved_scope.audience_decision_question
                                      if saved_scope and saved_scope.request == request else "")
-                can_draft = recommendation is not None and recommendation.readiness in {
-                    CampaignReadiness.GO, CampaignReadiness.GO_NARROW,
-                }
+                can_draft = recommendation is not None and recommendation.readiness in _DRAFT_READINESS
                 if decision_question and not can_draft:
                     gaps = [decision_question]
                 # Optional decision questions must not buy another research
@@ -207,16 +234,21 @@ async def prepare_first_campaign(
                 if receipt.status != "current" or recommendation is None:
                     finish("New evidence is saved. Recheck product fit in the audience map before drafting.")
                     return
-                if recommendation.readiness in {CampaignReadiness.GO, CampaignReadiness.GO_NARROW}:
+                if recommendation.readiness in _DRAFT_READINESS:
                     break
                 next_action = recommendation.recommended_next_action or "Review the evidence for this audience before drafting."
                 current_scope = getattr(receipt.dossier, "first_email_scope", None)
                 current_question = (current_scope.audience_decision_question
                                     if current_scope and current_scope.request == request else "")
                 remaining = ([current_question] if current_question else
-                             receipt.dossier.product_gaps_to_verify() or recommendation.unresolved_objections)
+                             recommendation.reasons or receipt.dossier.product_gaps_to_verify()
+                             or recommendation.unresolved_objections)
                 explanation = " ".join([next_action, *remaining[:1]])
                 status.say(f"Audience needs further verification: {candidate.name}. {explanation}")
+                previous_block = f"The previous audience needed more verification. {explanation}"
+                if index + 1 < len(candidates):
+                    status.say(f"Checking the next audience: {candidates[index + 1].name}. "
+                               "Using the saved product and market analysis.")
             else:
                 finish("No email is ready for this objective. Your sources and research are saved. "
                        "Describe a narrower supported use below or review the audience evidence. "
@@ -232,11 +264,19 @@ async def prepare_first_campaign(
                 request=request,
                 brand_id=brand_id,
                 audience_segment=candidate.name,
+                intent=CampaignIntent(
+                    objective="acquisition",
+                    objective_source="user",
+                    reader_relationship="prospect",
+                    relationship_source="user",
+                    own_offer_acquisition=True,
+                ),
                 policy_preset="fast",
                 strategy_mode="planned",
             ))
             status.campaign_id = campaign.id
             finish(" ".join(filter(None, [
+                previous_block,
                 receipt.dossier.orientation,
                 next(iter(recommendation.reasons), ""),
                 recommendation.recommended_next_action,

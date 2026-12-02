@@ -8,6 +8,7 @@ import { BookOpen, CheckCircle2, Crown, History, Quote } from "lucide-react";
 
 import { KnowledgeBaseExplorer } from "./knowledge-base-explorer";
 import { CompileButton } from "./compile-button";
+import { BrandReportDialog } from "@/components/brand-report-dialog";
 import { EmptyState } from "@/components/empty-state";
 import { buttonVariants } from "@/components/ui/button";
 import { api, nullIfMissing } from "@/lib/api-client";
@@ -60,7 +61,7 @@ export function BrandKnowledgeBaseView() {
 
   return (
     <div className="space-y-4">
-      <BrandSectionHeader title="Knowledge base" description="The facts and evidence your campaigns can draw on, organised by buyer question." actions={<CompileButton brandId={brandId} compiled />} />
+      <BrandSectionHeader title="Knowledge base" description="The facts and evidence your campaigns can draw on, organised by buyer question." actions={<><BrandReportDialog brandId={brandId} /><CompileButton brandId={brandId} compiled /></>} />
 
       <div className="rise-stagger grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatTile label="Facts established" value={base.total} icon={CheckCircle2} hint="Everything the compiler could stand behind." />

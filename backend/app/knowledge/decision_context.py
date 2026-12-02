@@ -4,9 +4,10 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from urllib.parse import unquote, urlsplit
 
 from app.knowledge.corpus import fold
-from app.knowledge.ledger import Evidence, EvidenceLedger, category_of, context_of
+from app.knowledge.ledger import Evidence, EvidenceKind, EvidenceLedger, category_of, context_of
 
 _STOP = frozenset({"this", "that", "with", "from", "your", "their", "have", "will", "email", "write", "exactly", "product", "people", "which", "about"})
 _RELATED = (
@@ -45,6 +46,56 @@ def _terms(text: str) -> set[str]:
     return words | {f"concept{index}" for index, group in enumerate(_CONCEPTS) if words & group}
 
 
+def product_offer_pages(ledger: EvidenceLedger, product: str, query: str) -> list[dict]:
+    """Reserve a small sample of directly sourced product prices for the dossier.
+
+    A product detail page may quote prices for many cross-sells. The named
+    subject must match that page's product slug before its terms travel together.
+    """
+    group: dict[tuple[str, str], list[Evidence]] = {}
+    product_terms, query_terms = _terms(product), _terms(query)
+    for entry in ledger.entries:
+        context = context_of(entry)
+        if (context.claim_scope != "offer" or context.source_kind not in {
+            "official_documentation", "vendor_statement",
+        } or not entry.source or not context.subject.strip() or not entry.verbatim.strip()):
+            continue
+        try:
+            url = urlsplit(entry.source)
+        except ValueError:
+            continue
+        match = re.search(r"/products?/([^/]+)/?$", unquote(url.path))
+        subject = fold(context.subject)
+        if url.scheme not in {"https", "http"} or not url.netloc or not match:
+            continue
+        slug = fold(re.sub(r"[-_]+", " ", match[1]))
+        if subject != slug:
+            continue
+        group.setdefault((entry.source, subject), []).append(entry)
+
+    ranked = []
+    for (url, subject), entries in group.items():
+        terms = _terms(subject)
+        if not terms & product_terms:
+            continue
+        prices = sorted((entry for entry in entries if entry.kind is EvidenceKind.PRICE
+                         and re.search(r"[$€£¥]\s*\d|\b(?:USD|EUR|GBP)\s*\d",
+                                       entry.verbatim, re.IGNORECASE)), key=lambda entry: entry.id)
+        if not prices:
+            continue
+        companions = sorted((entry for entry in entries if entry not in prices and re.search(
+            r"\b(?:in stock|out of stock|sold out|availability|pre[- ]?order|add to (?:cart|bag)|buy now)\b",
+            entry.verbatim, re.IGNORECASE,
+        )), key=lambda entry: entry.id)
+        ranked.append((
+            (-len(terms & query_terms), -len(terms & product_terms), url),
+            {"product_page": url, "subject": context_of(prices[0]).subject,
+             "price_evidence_ids": [entry.id for entry in prices[:2]],
+             "availability_or_purchase_evidence_ids": [entry.id for entry in companions[:2]]},
+        ))
+    return [page for _, page in sorted(ranked, key=lambda item: item[0])[:2]]
+
+
 @dataclass(frozen=True)
 class DecisionEvidence:
     ledger: EvidenceLedger
@@ -62,6 +113,7 @@ def select_evidence(
     ledger: EvidenceLedger, query: str, *, preferred_ids: list[str] | None = None,
     excluded_ids: set[str] | frozenset[str] = frozenset(), cap: int = 36,
     problem_queries: list[str] | None = None,
+    diversify_sources: bool = False,
 ) -> DecisionEvidence:
     """Keep explicit assignments, relevant boundary facts and a diverse overview.
 
@@ -109,7 +161,10 @@ def select_evidence(
     # keeps their third-party scope; it never turns the reviewed hardware into
     # the publisher's own capability. Like assigned references, these bounded
     # decision facts survive a budget already filled by mandatory conditions.
-    for problem in (problem_queries or [])[:8]:
+    problems = problem_queries or []
+    for problem in problems if diversify_sources else problems[:8]:
+        if diversify_sources and len(chosen) >= cap:
+            break
         words = _terms(problem)
         scores = {entry.id: sum(math.log((1 + len(eligible)) / (1 + frequency[word]))
                                for word in words & tokens[entry.id]) for entry in mechanisms}
@@ -137,7 +192,23 @@ def select_evidence(
                 continue
             chosen.add(entry.id)
             added += 1
-    for entry in ranked:
+    candidates = ranked
+    if diversify_sources:
+        # Keep relevance order within a source while giving less represented
+        # sources a turn. Explicit assignments and their conditions stay pinned.
+        source_slots = Counter(
+            by_id[id_].source or by_id[id_].document_id or "" for id_ in chosen
+        )
+        by_slot: dict[int, list[Evidence]] = {}
+        for entry in ranked:
+            if entry.id in chosen:
+                continue
+            source = entry.source or entry.document_id or ""
+            slot = source_slots[source]
+            by_slot.setdefault(slot, []).append(entry)
+            source_slots[source] += 1
+        candidates = [entry for slot in sorted(by_slot) for entry in by_slot[slot]]
+    for entry in candidates:
         if len(chosen) >= cap:
             break
         chosen.add(entry.id)

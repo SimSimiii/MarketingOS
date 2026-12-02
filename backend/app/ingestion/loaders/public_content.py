@@ -96,6 +96,8 @@ def content_issues(markdown: str) -> list[str]:
     """Detect incomplete extraction, not whether a product is good or bad."""
     prose = re.sub(r"```.*?```", "", markdown, flags=re.DOTALL)
     issues = []
+    if re.search(r"#\[[^\]\n]+\]", prose):
+        issues.append("unresolved_template_values")
     if len(re.findall(r"(?im)^\s*null\s*:?\s*$", prose)) >= 8:
         issues.append("dynamic_values_missing")
     links = re.findall(r"\[[^\]]+\]\([^\n)]+\)", prose)
@@ -103,3 +105,10 @@ def content_issues(markdown: str) -> list[str]:
     if len(links) >= 8 and len(re.sub(r"\W", "", without_links)) < 120:
         issues.append("navigation_only")
     return issues
+
+
+def needs_public_render(html_text: str, markdown: str) -> bool:
+    """Read actual DOM instances when inert recipes or missing values remain."""
+    return bool(content_issues(markdown)) or bool(
+        BeautifulSoup(html_text, "html.parser").find("template")
+    )

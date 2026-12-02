@@ -40,6 +40,7 @@ from app.marketing.intelligence import (
     build_campaign_intelligence,
     resolve_audience_research,
 )
+from app.marketing.intent import CampaignIntent
 from app.marketing.request import CampaignRequest
 from app.marketing.strategist import Strategist
 from app.models.market import AudienceResearchRow
@@ -121,6 +122,21 @@ def test_captured_native_module_inversion_is_not_promoted_to_observed_status_quo
     assert context.normalized_status_quo(TALLY_INVERSION) == ""
     assert any("reverse" in warning for warning in context.trace.validation_warnings)
     assert original_row.payload["incumbent_behaviour"][0]["grounding"] == "grounded"
+
+
+def test_guided_evaluation_with_no_verified_problems_discards_audience_source_ids():
+    artifacts, _, _, context, original = tally_case(DossierState.CURRENT)
+    context.problems = []
+    original.emails[0].problem_ids = ["S3"]
+    brief = Strategist(None)._normalize(
+        original, parse_contract("Write 1 email"), artifacts, context,
+        intent=CampaignIntent(objective="acquisition", own_offer_acquisition=True),
+        fixed_cta_url="https://tally.so/create",
+    )
+    email = brief.emails[0]
+    assert not email.problem_ids and not email.felt_need and not email.argument_issue
+    assert "conditional" in email.subject_strategy
+    assert brief.promise == email.single_idea == artifacts.evidence.get("E33").claim
 
 
 def test_fixed_user_destination_is_preserved_without_an_invented_evaluation_payoff():

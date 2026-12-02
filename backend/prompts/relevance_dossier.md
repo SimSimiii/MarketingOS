@@ -188,6 +188,13 @@ dossier to filling every field.
 
 ## Current persisted Product Knowledge
 
+Direct product offer pages link scoped ledger facts to their source page. Prefer
+the main product's direct price or variant evidence over related accessories
+and collection listings. Check the cited facts and conditions. A source URL or
+purchase control alone does not establish stock or a checkout URL. Treat
+availability as unknown unless a source explicitly establishes it for the same
+variant. Do not transfer a sold-out label or a price between variants.
+
 {{ product_context }}
 
 ## Selected persisted Deep Audience Research

@@ -3,8 +3,11 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Read [Primary product goal](AGENTS.md#primary-product-goal) before planning
-product work or campaign evaluations. It defines the guided affiliate
-acquisition workflow and the commercial evaluation scope.
+product work or campaign evaluations. It defines the guided acquisition workflow
+for own offers and affiliate offers, along with the commercial evaluation scope.
+
+The current product and campaign evaluation scope is English only, including
+when the conversation is in French. Multilingual support is deferred.
 
 ## Branch policy
 
@@ -16,8 +19,9 @@ user explicitly requests a different branch or worktree for that task.
 ## What this is
 
 An email-copy generator: it reads a business's own material into a set of facts it is
-allowed to claim, plans a campaign, writes each email, has every draft read cold by a model
-that has never seen the brief, and rewrites what did not land. Backend is FastAPI +
+allowed to claim, plans a campaign and reviews each draft against literal sources.
+Guided acquisition uses bounded factual repair; custom modes can also cold-read
+and revise editorially. Backend is FastAPI +
 SQLModel + SQLite; frontend is Next.js App Router. `README.md` explains *why* the
 architecture is shaped this way and is worth reading before changing the pipeline — almost
 every design decision in it was made against a measured failure.

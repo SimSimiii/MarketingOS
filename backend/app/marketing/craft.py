@@ -142,7 +142,9 @@ def check_draft(
         artifacts.evidence.entries,
         company_name=artifacts.business.company_name,
     )
-    gates = mechanical_gate(draft, merge_fields)
+    gates = mechanical_gate(
+        draft, merge_fields, require_sign_off=not (brief.affiliate_purchase or brief.own_offer_acquisition),
+    )
     if brief.destination_rejected:
         gates.issues.append(GateIssue(
             gate="cta-destination",
@@ -270,12 +272,17 @@ class EmailVersion:
     factual_repair: FactualRepair | None = None
 
     @property
+    def missing_essential_proof(self) -> bool:
+        return any(issue.gate == "essential-proof" for issue in self.gates.advisory)
+
+    @property
     def ships(self) -> bool:
         # A read that never came back is no verdict rather than a bad one, and
         # the draft stands on the checks that did report. It is not allowed to
         # count as a good verdict - see BlindRead.reported.
         return (
             self.gates.passed
+            and not self.missing_essential_proof
             and (self.read.landed or not self.read.has_verdict)
             and (self.critique is None or self.critique.verdict == "ship")
         )
@@ -635,6 +642,7 @@ class CraftLoop:
 
     async def _review_claims(
         self, draft: Email, brief: EmailBrief, report: GateReport, repair: FactualRepair | None = None,
+        *, retry_references: bool = False,
     ) -> GateReport:
         if report.blocking:
             return report
@@ -645,7 +653,7 @@ class CraftLoop:
         self._observer.on_role_started("claim_reviewer", f"Email {brief.position} · checking claims against sources")
         reviewed = await self._claim_reviewer.review(
             email=draft, brief=brief, artifacts=self._artifacts, hints=report, corpus=self._corpus,
-            repair=repair,
+            repair=repair, retry_references=retry_references,
         )
         self._observer.on_role_finished("claim_reviewer",
             "Source review passed" if reviewed.passed else "Source review needs a correction",
@@ -669,13 +677,16 @@ class CraftLoop:
         )
         outcome.discarded = discarded
         repair = None
+        retry_references = False
 
         for attempt in range(1, self._max_revisions + 2):
             champion = outcome.best if outcome.versions else None
             version = await self._judge_draft(
                 draft, brief, attempt, previous, screened=screened, idea=idea, repair=repair,
+                retry_references=retry_references,
             )
             screened = None
+            retry_references = False
             outcome.versions.append(version)
 
             # Whether this attempt is the one to keep, settled before anything
@@ -727,6 +738,9 @@ class CraftLoop:
                 # otherwise have bought.
                 break
 
+            if any(issue.gate == "review-unavailable" for issue in version.gates.blocking):
+                self._observer.on_phase("craft", "Source review could not be validated; preserving the draft without approval")
+                break
             version.critique = await self._critique(version, brief, campaign, attempt)
             if version.ships and not version.read.material_revision:
                 break
@@ -1103,6 +1117,8 @@ class CraftLoop:
         """
         if bool(challenger.gates.blocking) is not bool(champion.gates.blocking):
             return not challenger.gates.blocking
+        if challenger.missing_essential_proof != champion.missing_essential_proof:
+            return not challenger.missing_essential_proof
         if challenger.read.understood != champion.read.understood:
             return challenger.read.understood
         if _unchanged(challenger.email, champion.email):
@@ -1284,6 +1300,7 @@ class CraftLoop:
         screened: tuple[GateReport, Substantiation, PanelRead] | None = None,
         idea: str = "",
         repair: FactualRepair | None = None,
+        retry_references: bool = False,
     ) -> EmailVersion:
         """Free checks first, then the cold reader.
 
@@ -1303,7 +1320,7 @@ class CraftLoop:
         else:
             active_brief = _brief_for_idea(brief, idea)
             gates, substantiation = self._check(draft, active_brief, previous)
-            gates = await self._review_claims(draft, active_brief, gates, repair)
+            gates = await self._review_claims(draft, active_brief, gates, repair, retry_references=retry_references)
             self._observer.on_gates(brief.position, attempt, gates)
 
             read = PanelRead()

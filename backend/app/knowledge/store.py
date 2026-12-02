@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlmodel import Session
 
 from app.ingestion.documents import SourceType
+from app.ingestion.extraction_policy import WEB_EXTRACTION_VERSION, current_web_extraction
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.corpus import Document, SourceCorpus, contains_quote, fold
 from app.knowledge.ledger import EvidenceKind, preserve_billing_uncertainty
@@ -56,7 +57,7 @@ class StoredArtifacts:
     fingerprint: str
 
 
-def current_documents(documents: list[KnowledgeDocument]) -> list[KnowledgeDocument]:
+def current_documents(documents: list[KnowledgeDocument], *, include_unusable: bool = False) -> list[KnowledgeDocument]:
     """Read the latest fetched version of each URL, keeping stored history."""
     latest: dict[tuple, KnowledgeDocument] = {}
     others: list[KnowledgeDocument] = []
@@ -70,9 +71,10 @@ def current_documents(documents: list[KnowledgeDocument]) -> list[KnowledgeDocum
             existing.created_at.replace(tzinfo=None), str(existing.id)
         ):
             latest[key] = doc
-    return [doc for doc in documents if doc in others or latest.get(
+    return [doc for doc in documents if (include_unusable or not (doc.document_metadata or {}).get("extraction_unusable"))
+            and (doc in others or latest.get(
         (doc.brand_id, doc.campaign_id, doc.source_url)
-    ) is doc]
+    ) is doc)]
 
 
 def fingerprint_documents(documents: list[KnowledgeDocument]) -> str:
@@ -88,6 +90,11 @@ def fingerprint_documents(documents: list[KnowledgeDocument]) -> str:
     one case this is here to forgive.
     """
     digest = hashlib.sha256()
+    if any(doc.source_type == SourceType.WEBSITE for doc in current_documents(documents)):
+        digest.update(f"web-extraction:{WEB_EXTRACTION_VERSION}:".encode())
+    if any(doc.source_type == SourceType.WEBSITE and not current_web_extraction(doc.document_metadata)
+           for doc in current_documents(documents)):
+        digest.update(b"legacy-web-extraction:")
     for content_hash in sorted(
         {hashlib.sha256(document.content.encode("utf-8")).hexdigest() for document in current_documents(documents)}
     ):

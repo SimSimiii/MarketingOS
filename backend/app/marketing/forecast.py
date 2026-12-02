@@ -172,6 +172,7 @@ def forecast(
     direct_eligible: bool | None = False,
     focused_activation: bool = False,
     required_fact: bool = False,
+    guided_acquisition: bool = False,
 ) -> Forecast:
     """Every model call one run of this campaign can make.
 
@@ -184,6 +185,10 @@ def forecast(
     # One draft and one possible repair. Each writer and reviewer can retry
     # malformed output once on the focused activation path.
     activation = Forecast(low=2, high=8)
+    if guided_acquisition and contract.kind is DeliverableKind.SINGLE_EMAIL:
+        # Initial and corrected strategy with one schema retry each. The
+        # writer and source reviewer each have one format retry per attempt.
+        return total + preflight + Forecast(low=3, high=8 + 4 * min(policy.max_revisions, 1))
     if direct_eligible is True:
         if focused_activation:
             return total + preflight + activation

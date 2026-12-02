@@ -64,7 +64,7 @@ def test_review_pasted_email_returns_anchored_findings_and_sources(client, engin
         )
         session.commit()
     unsupported = "All imports are free."
-    provider.push("claim_reviewer", json.dumps({
+    decision = {
         "verdict": "revise", "summary": "Clarify the import pricing.", "findings": [],
         "claims": [
             {"text": quote, "status": "supported", "explanation": "The guide confirms the import.",
@@ -72,7 +72,10 @@ def test_review_pasted_email_returns_anchored_findings_and_sources(client, engin
             {"text": unsupported, "status": "uncertain", "explanation": "No pricing is documented.",
              "citations": [{"source_id": "E1", "quote": "Pricing starts at $0."}]},
         ],
-    }))
+    }
+    provider.push("claim_reviewer", json.dumps(decision))
+    decision["claims"][1]["citations"] = []
+    provider.push("claim_reviewer", json.dumps(decision))
     response = client.post(path, json={"text": f"Subject: CSV import\n\n{quote} {unsupported}"})
     assert response.status_code == 202, response.text
     job_id = response.json()["id"]
@@ -92,9 +95,9 @@ def test_review_pasted_email_returns_anchored_findings_and_sources(client, engin
     assert not body["approved"]
     assert body["decision"]["claims"][1]["text"] == unsupported
     assert body["decision"]["claims"][1]["citations"] == []
-    assert any(issue["gate"] == "review-reference" for issue in body["issues"])
+    assert any(issue["gate"] == "claim-review" for issue in body["issues"])
     assert body["sources"] == {"E1": url}
-    assert dict(provider.calls_by_role) == {"claim_reviewer": 1}
+    assert dict(provider.calls_by_role) == {"claim_reviewer": 2}
 
 
 def test_blank_workspace_and_campaign_names_are_rejected(client: TestClient):

@@ -4,6 +4,12 @@ MarketingOS keeps prepaid billing off by default. A Stripe key copied from anoth
 
 ## Pricing and accounting
 
+PDF/Markdown report exports use saved analyses and are included: creating,
+customising and downloading a report neither calls a model nor consumes credits
+or a monthly model-job allowance. Researching or refreshing the underlying
+analyses remains a separate operation. Export snapshots do not change the
+activation requirements or the distributed-job metering restrictions below.
+
 - One credit costs USD 0.01. Packages are fixed on the server: 1,000, 3,000 or 6,000 credits. The browser cannot set the payment amount or credited quantity.
 - Each model call reserves enough credits **before** the provider request. A successful response is charged at twice its measured or conservatively estimated provider cost, rounded up to a whole credit. The unused reserve is returned to the account.
 - Provider calls with unverified model prices, an unknown customer account, or insufficient credit are refused before any paid request. API transport retries are disabled in prepaid mode because an ambiguous failure may already have incurred a provider charge. Such failures keep the reserve for manual reconciliation; do not release it automatically.

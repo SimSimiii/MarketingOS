@@ -6,13 +6,14 @@ import pytest
 
 from app.knowledge.artifacts import CallToAction, Plan, Provenance
 from app.knowledge.corpus import Document, SourceCorpus
-from app.knowledge.ledger import EvidenceIndex
+from app.knowledge.ledger import Evidence, EvidenceContext, EvidenceIndex, EvidenceKind
 from app.marketing.briefs import CampaignBrief, EmailBrief
 from app.marketing.craft import check_draft
 from app.marketing.email_copy import Email, parse_email, render_review
 from app.marketing.gates import GateReport
 from app.marketing.grounding import (
     ClaimReviewer,
+    _review_material,
     destination_excerpts,
     factual_repair,
     offer_source_excerpts,
@@ -32,6 +33,42 @@ def inputs(provider):
     brief = EmailBrief(position=1, single_idea="Write release notes", evidence_ids=["E1"])
     reviewer = ClaimReviewer(make_session(provider))
     return reviewer, email, brief, artifacts
+
+
+@pytest.mark.asyncio
+async def test_affiliate_identity_supplied_in_the_brief_needs_no_product_citation(provider):
+    reviewer, email, brief, artifacts = inputs(provider)
+    email.sign_off = "- Alice"
+    brief.affiliate_purchase = True
+    brief.declared_sender = email.sign_off
+    response = {"verdict": "supported", "summary": "Declared sender", "findings": [], "claims": [
+        {"text": email.sign_off, "status": "supported", "explanation": "Supplied by the user", "citations": []},
+    ]}
+    provider.push("claim_reviewer", json.dumps(response), json.dumps(response), json.dumps(response))
+    assert (await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())).passed
+    brief.declared_sender = "- Someone else"
+    assert not (await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())).passed
+
+
+def test_affiliate_review_prioritizes_offer_page_quotes_within_its_budget(monkeypatch):
+    artifacts = artifacts_fixture()
+    email = parse_email(email_draft(), 1)
+    merchant_page = "https://example.com/physical-products"
+    shipping = Evidence(
+        id="E3", kind=EvidenceKind.FEATURE, claim="Automatic shipping fees",
+        verbatim="Shipping fees are calculated from the order weight.", source=merchant_page,
+        context=EvidenceContext(subject="Physical products", source_kind="vendor_statement"),
+    )
+    artifacts.evidence.entries.append(shipping)
+    monkeypatch.setattr("app.marketing.grounding.MAX_FACT_CHARS", len(json.dumps(shipping.model_dump())))
+    brief = EmailBrief(position=1, affiliate_purchase=True, merchant_offer_url=merchant_page)
+
+    _, sources = _review_material(email, brief, artifacts, None)
+    assert sources == {shipping.id: shipping.verbatim}
+
+    brief.forbidden_evidence_ids = [shipping.id]
+    _, sources = _review_material(email, brief, artifacts, None)
+    assert shipping.id not in sources
 
 
 def decision(email, artifacts, *, verdict="supported", kind=None, quote=None):
@@ -147,9 +184,31 @@ async def test_model_can_reject_a_qualitative_claim_without_a_number(provider):
 @pytest.mark.asyncio
 async def test_model_approval_cannot_cite_a_fabricated_quote(provider):
     reviewer, email, brief, artifacts = inputs(provider)
-    provider.push("claim_reviewer", decision(email, artifacts, quote="A quotation the source never contained"))
+    invalid = decision(email, artifacts, quote="A quotation the source never contained")
+    provider.push("claim_reviewer", invalid, invalid)
     report = await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())
-    assert any(issue.gate == "review-reference" for issue in report.blocking)
+    assert any(issue.gate == "review-unavailable" for issue in report.blocking)
+
+
+@pytest.mark.asyncio
+async def test_invalid_reference_is_repaired_before_a_real_factual_finding(provider):
+    reviewer, email, brief, artifacts = inputs(provider)
+    provider.push("claim_reviewer", decision(email, artifacts, quote="Not in the source"),
+                  decision(email, artifacts, verdict="revise", kind="factual"))
+    report = await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())
+    assert provider.calls_by_role["claim_reviewer"] == 2
+    assert not report.passed
+    assert all(issue.gate == "claim-review" for issue in report.blocking)
+
+
+@pytest.mark.asyncio
+async def test_invalid_reference_can_be_repaired_without_changing_the_email(provider):
+    reviewer, email, brief, artifacts = inputs(provider)
+    original = email.model_dump()
+    provider.push("claim_reviewer", decision(email, artifacts, quote="Not in the source"), decision(email, artifacts))
+    assert (await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())).passed
+    assert email.model_dump() == original
+    assert provider.calls_by_role["claim_reviewer"] == 2
 
 
 @pytest.mark.asyncio

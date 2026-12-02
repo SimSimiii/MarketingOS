@@ -2,25 +2,44 @@
 
 ## Primary product goal
 
-MarketingOS's primary paid workflow is **one affiliate acquisition email**. An
-affiliate promotes a specific product or service to a prospect audience and
-wants purchases credited through their affiliate link. A single email can be
-used for a list of recipients in the affiliate's sending tool.
+MarketingOS's primary paid workflow is **one guided acquisition email**. The
+goal is to win new customers for the sender's own product or service, or to
+help a prospect buy a partner offer through the sender's affiliate link. Both
+use the same acquisition workflow. A single email can be used for a list of
+recipients in the sender's sending tool.
+
+The current product scope is **English only**. Use English acquisition briefs
+and generated emails for product validation, regardless of the conversation
+language. Multilingual support is deferred; do not add another language to an
+audit or count its absence as a current product weakness unless the user
+explicitly reopens that scope.
 
 Offer an explicit, guided acquisition choice in the product. The current guided
 deliverable is one email. Use the available offer, audience, proof and competitor
 analysis to propose a buyer and a reason to buy. Offer a recommended choice
 and supported alternatives where available. Keep an optional custom brief and
-allow the affiliate to override the proposed inputs. A freeform prompt is
+allow the sender to override the proposed inputs. A freeform prompt is
 optional on the guided path.
 
-Keep the reader's purchase decision, the affiliate's identity, the merchant offer
-and the supplied affiliate URL consistent through planning, writing, review,
-revision and export. Treat setup details as relevant when they change the buying
-decision. Use real acquisition briefs with prospective buyers and a purchase path
-when assessing readiness for this workflow. Activation and onboarding results
-measure a separate workflow. Report editorial assessments separately from any
-measured purchases, and use subscription billing for live model evaluations.
+Keep the buyer, the offer, the sender's identity and the commercial destination
+consistent through planning, writing, review, revision and export. An own-offer
+email speaks on behalf of the business and asks for the appropriate documented
+purchase, signup, trial or demo. For a partner offer, preserve the affiliate
+link and identify it in a short closing note. Sign with the supplied person or
+newsletter name and omit the signature when none was supplied for a partner offer.
+Treat setup details as relevant when they change the buying decision.
+
+Assess whether MarketingOS is worth paying for on the full acquisition workflow.
+Run source collection, Knowledge compilation and capability derivation, the
+competitor and positioning scan, audience mapping, and research and relevance
+dossier generation for the selected audience. Then generate and inspect the
+exported acquisition email for that same audience. Record that the campaign used
+the current dossier and its eligible evidence. A replay may reuse captured,
+current upstream results from the same full workflow and must say which steps it
+reused. Draft-only tests, generation without a dossier, activation and onboarding
+may diagnose issues. Reserve the commercial verdict for the full workflow.
+Assess real acquisition briefs and a purchase path. Report editorial assessments
+separately from measured purchases and use subscription billing for live model evaluations.
 
 ## Autonomous campaign quality optimization
 
@@ -45,8 +64,9 @@ requests a different branch or worktree for that task.
 ## What this is
 
 An email-copy generator: it reads a business's own material into a set of facts it is
-allowed to claim, plans a campaign, writes each email, has every draft read cold by a model
-that has never seen the brief, and rewrites what did not land. Backend is FastAPI +
+allowed to claim, plans a campaign and reviews each draft against literal sources.
+Guided acquisition uses bounded factual repair; custom modes can also cold-read
+and revise editorially. Backend is FastAPI +
 SQLModel + SQLite; frontend is Next.js App Router. `README.md` explains *why* the
 architecture is shaped this way and is worth reading before changing the pipeline — almost
 every design decision in it was made against a measured failure.

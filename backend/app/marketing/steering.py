@@ -43,6 +43,7 @@ from app.knowledge.ledger import (
     context_of,
     extract_claims,
     unconfirmed_billing,
+    value_of,
 )
 from app.market.positioning import PositioningMap, Territory
 from app.marketing.briefs import CampaignBrief, EmailSteering
@@ -229,6 +230,24 @@ def release_selling_facts(
 
 _OUTSIDE_BOUNDARY = ("Outside the claims this audience's research allows. The plan will not be "
                      "built on it, whatever you choose.")
+
+
+def acquisition_angles(artifacts: KnowledgeArtifacts) -> list[SteeringOption]:
+    """Offer a few licensed facts a buyer can use to make a decision."""
+    entries = {
+        entry.id: entry for entry in artifacts.evidence.entries
+        if entry.kind in {EvidenceKind.FEATURE, EvidenceKind.INTEGRATION, EvidenceKind.METRIC,
+                          EvidenceKind.TESTIMONIAL, EvidenceKind.GUARANTEE}
+    }
+    options = [
+        option for option in steering_options(artifacts)
+        if option.id.startswith("evidence:") and option.status == "usable" and option.evidence_id in entries
+    ]
+    options.sort(key=lambda option: -value_of(entries[option.evidence_id]).score)
+    distinct: dict[str, SteeringOption] = {}
+    for option in options:
+        distinct.setdefault(" ".join(option.label.casefold().split()), option)
+    return list(distinct.values())[:3]
 
 
 def steering_options(

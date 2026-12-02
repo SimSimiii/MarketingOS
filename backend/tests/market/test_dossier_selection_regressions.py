@@ -5,7 +5,13 @@ from uuid import uuid4
 
 import pytest
 
-from app.knowledge.artifacts import KnowledgeArtifacts, OfferSheet, Plan, Provenance
+from app.knowledge.artifacts import (
+    BusinessProfile,
+    KnowledgeArtifacts,
+    OfferSheet,
+    Plan,
+    Provenance,
+)
 from app.knowledge.decision_context import select_evidence
 from app.knowledge.ledger import Evidence, EvidenceContext, EvidenceKind, EvidenceLedger
 from app.market.audience_research import AudienceResearch
@@ -194,3 +200,69 @@ def test_ancillary_price_does_not_displace_a_verified_offer_plan(verified, ellip
     assert len(selected) == 48
     assert "AGENCY" in selected
     assert ("BASE" in selected) is verified
+
+
+def test_anchored_plan_excerpt_keeps_its_atomic_transaction_fee():
+    source = "https://example.com/pricing"
+    facts = [
+        Evidence(id=f"F{i:02}", kind=EvidenceKind.FEATURE,
+                 claim="Publish a store for your digital catalogue",
+                 verbatim="Publish a store for your digital catalogue")
+        for i in range(65)
+    ]
+    facts.extend([
+        Evidence(id="BASE", kind=EvidenceKind.PRICE, claim="Starter subscription",
+                 verbatim="$19 billed annually", source=source),
+        Evidence(id="FEE", kind=EvidenceKind.PRICE, claim="Starter merchant fee",
+                 verbatim="On Starter, we charge 5% per sale.", source=source),
+        Evidence(id="PROCESSOR", kind=EvidenceKind.PRICE, claim="Payment processing",
+                 verbatim="Payment processing costs 2.9%.", source=source),
+    ])
+    artifacts = KnowledgeArtifacts(evidence=EvidenceLedger(entries=facts), offer=OfferSheet(plans=[
+        Plan(name="Starter", price="$19", provenance=Provenance(
+            evidence_id="BASE", source=source, quote="Starter $19 billed annually. Up to 50 products.",
+        )),
+    ]))
+    selected = json.loads(_product_context(
+        artifacts, uuid4(), 1, query="Publish a store for your digital catalogue with payment processing",
+        compact=True,
+    ))["selected_evidence_ledger"]
+    assert len(selected) == 24
+    assert {"BASE", "FEE", "PROCESSOR"} <= {entry["id"] for entry in selected}
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_direct_camera_offer_survives_a_ledger_full_of_accessories(compact):
+    source = "https://example.com/products/cork-camera-set"
+    subject = EvidenceContext(subject="Cork Camera Set", claim_scope="offer",
+                              source_kind="official_documentation", conditions="Secret Garden, US store")
+    price = Evidence(id="Z_PRICE", kind=EvidenceKind.PRICE, claim="Cork Camera Set costs $169",
+                     verbatim="# Cork Camera Set\nSecret Garden / 4 built-in tones\n$169.00",
+                     source=source, context=subject)
+    control = Evidence(id="Z_CART", kind=EvidenceKind.FEATURE,
+                       claim="The store presents an Add to cart control for Secret Garden",
+                       verbatim="Secret Garden / 4 built-in tones\n$169.00\nAdd to cart",
+                       source=source, context=subject)
+    sibling = Evidence(id="Z_SIBLING", kind=EvidenceKind.FEATURE,
+                       claim="Rurikon Paper Camera is sold out", verbatim="Rurikon Paper Camera — Sold Out",
+                       source=source, context=subject.model_copy(update={"subject": "Rurikon Paper Camera"}))
+    noise = [Evidence(id=f"A{i:02}", kind=EvidenceKind.PRICE,
+                      claim=f"Digital camera under $200 accessories set {i}",
+                      verbatim=f"Digital camera under $200 accessories set {i}",
+                      source=source, context=subject.model_copy(update={"subject": "Camera accessories"}))
+             for i in range(60)]
+    artifacts = KnowledgeArtifacts(
+        business=BusinessProfile(category="screen-free digital camera"),
+        evidence=EvidenceLedger(entries=[*noise, price, control, sibling]),
+    )
+    context = json.loads(_product_context(
+        artifacts, uuid4(), 1, query="Buy a new digital camera under $200", compact=compact,
+    ))
+    assert context["direct_product_offer_pages"] == [{
+        "product_page": source, "subject": "Cork Camera Set",
+        "price_evidence_ids": ["Z_PRICE"], "availability_or_purchase_evidence_ids": ["Z_CART"],
+    }]
+    selected = {entry["id"]: entry for entry in context["selected_evidence_ledger"]}
+    assert len(selected) == (24 if compact else 48)
+    assert selected["Z_PRICE"]["context"]["conditions"] == "Secret Garden, US store"
+    assert selected["Z_CART"]["verbatim"] == control.verbatim

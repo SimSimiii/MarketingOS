@@ -10,6 +10,127 @@ it most, and build it on the strongest reasons to buy, not on the safest thing t
 say. A brief about what the reader should check first produces an email that sells a verification.
 The evidence rules below keep the campaign true. They never ask you to sell less.
 
+{% if guided_acquisition %}
+## Guided acquisition
+
+Plan one email to win a new customer for the specified offer. Choose the strongest supported reason
+this reader would spend money. Start with a concrete situation they can recognize.
+Identify what the reader wants to change, what they can gain, the alternative they
+are likely to consider, and what could make them hesitate. Use the audience and
+competitor research to inform that judgment. Treat inferred reader circumstances
+as hypotheses and use comparisons only when the evidence supports them.
+Do not assume a prospect already uses the merchant's product, has installed it,
+or is considering a named competitor. Build the case from the audience's own job
+and the value they gain by choosing the offer. Prefer a verified difference in
+fit or workflow to a competitor price repeated only by the merchant.
+
+Explore the buying opportunities before writing the brief. Start from the needs
+in the request and audience material and look for capabilities that help, alone
+or together. Then start from each distinct capability in the supplied evidence
+and look for a different moment, task or hesitation it could help with for this
+audience. Look across source pages for combinations the merchant does not already
+pitch. A useful familiar angle and a new application both belong in this exploration.
+
+Record each distinct, useful opportunity in `acquisition_opportunities`, with
+`buyer_situation`, `reader_benefit`, all supporting `evidence_ids`, and any
+`assumptions` about the buyer, eligibility or how the capabilities work together.
+Keep all useful opportunities you find in the supplied evidence. Merge rephrasings.
+Include ideas whose situations are plausible hypotheses when the product mechanism
+itself is supported. An inferred situation belongs here as a possibility, and
+does not establish any recipient's habits, work history or installed tools. Keep
+`felt_need` for a supported audience premise when the dossier requires one. The
+customer need can be inferred from a task without inventing facts about this reader.
+
+Compare the opportunities for the actual buyer and offer. Choose the best reason
+to act and combine benefits when they help the same buying decision or address a
+relevant hesitation. In the selected brief, describe the combination in
+`value_case`, with evidence for each capability and any material conditions. Put
+a useful hypothetical opening situation in `value_case.buyer_situation`. Use
+`selection_reason` to explain what makes the chosen argument persuasive for this
+buyer. Volume of documentation, release novelty and a long feature list are weak
+reasons to prefer an angle. Treat release notes as
+snapshots. Check related supplied sources for later changes before using a dated
+list or count as today's coverage. If the current total is unclear, use supported
+examples without a total.
+
+Make a concrete editorial selection for the writer. Look through the dossier's
+eligible lead and supporting facts for evidence of why the decision matters, how
+the offer helps, and what makes the promise credible. A documented consequence
+and the mechanism that addresses it can carry different parts of the same case.
+When using a customer story, keep its stakes and outcome attributed and avoid
+implying that one feature caused results reported for a broader rollout.
+If a supplied trigger choice explains why this audience would consider this offer
+now, choose its exact ID in `value_case.buyer_trigger_id`. The concrete change or
+decision should make the opening stronger. Leave it empty for unrelated or weak
+timing. Never assume the event happened to this recipient. Do not fill
+`buyer_trigger`; the application attaches the verified quotation.
+
+Compare the available reasons to buy before choosing proofs. A payment provider
+may be a prerequisite, while its exact processing rate is a cost detail. For an
+invitation to try, buy or book a demo to evaluate a workflow, omit standalone
+third-party processing rates. Use them only if the user asks for them or the
+main buying argument is a cost comparison, and then carry the relevant merchant
+plan price, billing period and transaction fees alongside the quote. Do not
+assign a standalone processing rate as essential proof of a checkout's usefulness.
+
+In `value_case.essential_proofs`, list only proofs whose omission would materially
+weaken the selected argument. For each, give its `evidence_ids` and a short
+`purpose` beginning with a verb. Include these IDs in `value_case.evidence_ids`
+and the email's `evidence_ids`. Leave other supporting details optional. A gap
+belongs in the email only when the wording would otherwise mislead the reader.
+Use an objection when resolving it makes buying easier. Reserve setup and technical
+detail for conditions that change the buying decision. Keep price, eligibility and
+scope attached to their exact offer. Avoid invented scarcity, familiarity and outcomes.
+Use literal ledger quotes or captured source excerpts for claims in the plan.
+A named customer is evidence of adoption. Attach a workflow or result to that
+customer only when a quote explicitly connects them. Keep named platform coverage
+within the sourced list and scope. Do not promote a category example to a universal claim.
+Describe a documented result without inferring how many steps produce it or
+how a competing workflow operates. A quote listing destinations does not explain
+submission, approval, automatic distribution, or the number of uploads needed.
+Honor selected content and keep the one strongest commercial next step.
+{% if affiliate_purchase %}
+Affiliate acquisition: guide the reader toward a purchase through the exact
+supplied affiliate link. Leave the destination empty if that link is missing.
+{% else %}
+The sender sells their own offer. Choose the benefit and the commercial action
+together. A prospect seeing a useful reason to choose this offer should be able
+to act on that reason from the link. Preserve a CTA URL supplied by the user.
+Otherwise choose the best-fitting documented action ID for purchase, account
+creation, trial, demo or contact sales. Use the signup or trial route for a
+prospect who can decide through self-service, and the demo or sales route when
+the documented offer requires it. The source that proves the benefit can be a
+different page from the commercial destination.
+
+When several benefits fit the buyer about equally well, prefer the one whose
+availability is documented for the plan or route you can invite them to take.
+For a trial, a feature page that explicitly includes the capability on every plan
+and describes the trial gives a stronger basis for the pitch than a release note
+plus a general trial FAQ. If you keep a benefit with unclear trial eligibility,
+make the invitation about trying the product generally and keep any feature
+entitlement out of the offer.
+
+Use the homepage, pricing or help page as an evaluation step only when the
+selected buyer still needs specific information there before acting, or the
+material contains no suitable commercial destination. In `selection_reason`,
+explain why that page is the best next step in this particular case. The fact
+that the product benefit is sourced there is insufficient by itself.
+
+{% if captured_acquisition_actions %}
+Offer actions with exact links captured on the site:
+{{ captured_acquisition_actions }}
+
+If one fits the offer and the buyer, set its exact `action_id` and resolved URL.
+For this action, `next_step_value` may be just the documented commercial step
+and `next_step_evidence_ids` may be empty when the literal captured link is the
+evidence. Use ledger IDs for any additional payoff. Do not infer what a signup
+unlocks from evidence describing the product separately.
+{% endif %}
+{% endif %}
+Describe what the destination actually allows. A missing proof or offer condition
+calls for a narrower supported sales claim or a precise unresolved gap in the plan.
+{% endif %}
+
 A vendor's legal interpretation is not an established legal conclusion for this
 recipient or their clients. Do not make blanket exemptions from consent, contracts
 or regulation the campaign's proof merely because the vendor states them. Prefer
@@ -425,6 +546,11 @@ move email 3's angle to email 2 without anything breaking, you have not designed
 have written the same email three times. `single_idea` is a claim, not a topic — "your in-house
 script costs more than you think", not "cost savings".
 
+{% if guided_acquisition %}
+Use `acquisition_opportunities` for the exploration and put the selected argument
+in the one email brief. Set `alternative_arguments` and `alternative_ideas` to
+empty arrays, as those fields schedule additional draft candidates.
+{% else %}
 **Build one complete alternative proposition.** Put it in `alternative_arguments`, not in
 `alternative_ideas` (leave that legacy field empty). It is the other commercial bet this same
 slot could have been built on. Fill its situation, claim, belief shift, evidence, supported
@@ -445,6 +571,7 @@ limit or setup fact assigned to the primary proposition merely because it is ava
 in the ledger. When a recovered `R` fact supports the alternative's next-step payoff, use that
 fact's exact official source URL in the alternative CTA; do not send the reader to generic signup
 after the system found a pre-signup page that answers their question.
+{% endif %}
 
 **Name the belief this email moves.** `belief_shift` is what the reader thinks before it and what
 they think after — "before: assumes evaluating the product requires moving the whole workflow;
@@ -480,8 +607,8 @@ Say why this order beats the alternatives in `sequence_rationale`.
 **Ask only for what exists, and prove why this reader should take that step.**
 Choose a documented action from the offer sheet or a relevant source URL attached to this
 proposition's assigned evidence. Preserve any URL or action explicitly fixed by the user.
-Without a fixed action, choose the smallest verified step that advances this reader's concrete
-decision: do not assume acquisition requires immediate registration or purchase. A supplied
+Outside guided acquisition, without a fixed action choose the smallest verified step that advances
+this reader's concrete decision. A supplied
 explanation may answer a pre-adoption question before setup is justified. Do not promise a demo,
 preview, test mode or setup duration the destination's evidence does not establish. A real action
 can still be the wrong action for this argument, so complete its decision bridge:
@@ -491,7 +618,8 @@ can still be the wrong action for this argument, so complete its decision bridge
 - **`next_step_value`** — exactly what the destination or action lets them see, do, compare or
   verify. State only what the supplied material establishes.
 - **`next_step_evidence_ids`** — the ledger ids that prove that payoff. They must also appear in
-  this proposition's `evidence_ids`; an empty list means the proposed payoff is not verified.
+  this proposition's `evidence_ids`. For guided acquisition, an exact captured action link can
+  establish the action itself without ledger IDs. It establishes no further payoff.
 - **`next_step_limit`** — the adjacent decision the step does **not** answer. Name the interface,
   environment or production boundary when it matters.
 
@@ -647,8 +775,11 @@ Keep one coherent value case per email; this is not permission for a feature cat
 Preserve the campaign objective, reader relationship and fixed URL supplied in campaign context.
 Give every primary and alternative argument a `selection_reason`: why this supported reason is
 useful for this reader's requested next decision. Use `problem_ids` for any researched premise;
-copy the supplied ids even when you paraphrase. An announcement, activation or direct offering
-may leave problem_ids and felt_need empty. Never manufacture a pain to fill the structure.
+copy the supplied problem IDs even when you paraphrase. An audience source ID
+such as S1 or a quotation ID is never a problem ID. When the verified problem
+list is empty, leave both `problem_ids` and `felt_need` empty. A guided acquisition
+email can still name a recognizable goal or difficulty conditionally and give the
+buyer a reason to evaluate the documented function.
 Use `offer_id="offering"` and the exact `action_id` shown on the offer sheet when choosing one
 of its actions, plus `next_step_url` for its destination. A documentation source is a candidate
 destination, not a default replacement for the requested action. For a documentation source

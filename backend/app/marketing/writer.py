@@ -19,7 +19,7 @@ import logging
 from app.ai.model_router import ModelTier
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.corpus import SourceCorpus
-from app.marketing.briefs import CampaignBrief, EmailBrief
+from app.marketing.briefs import CampaignBrief, EmailBrief, ValueCase
 from app.marketing.email_copy import Email, EmailCopyError, parse_email, render_review
 from app.marketing.exceptions import CraftError
 from app.marketing.gates import GateReport
@@ -122,14 +122,16 @@ class EmailWriter:
         Collapsing them into one "feedback" blob is how a rewrite ends up
         politely addressing none of them.
         """
+        guided = request.effective_intent.guided_acquisition
         sections = [
-            (
-                "This draft was read by someone in your audience who knew nothing about the "
-                "product, and checked automatically. Here is what came back."
-            ),
+            "Revise this acquisition email using the independent review and source material."
+            if guided else
+            "This draft was read by someone in your audience who knew nothing about the "
+            "product, and checked automatically. Here is what came back.",
             f"--- what you sent ---\n{render_review(draft)}\n--- end ---",
-            f"What happened to the reader:\n{read.render()}",
         ]
+        if not guided:
+            sections.append(f"What happened to the reader:\n{read.render()}")
         if failure := _comprehension_failure(read):
             # First, and in its own section, because it is not one note among
             # several: an email a stranger cannot decode has no conversion
@@ -180,17 +182,42 @@ class EmailWriter:
                 "Passages independently supported in the prior draft, with literal citations:\n"
                 + repair.render()
             )
-        sections.append(
-            "Revise the diagnosed problems and preserve what worked. If they could not say what "
-            "it sells, fix that first: one plain sentence naming "
-            "what this is, early enough that they reach it. A stopping point locates a problem; "
-            "it is not an order to delete the line. Use the critic's diagnosis and check it "
-            "against the evidence. Resolve doubts needed for the actual next step without "
-            "adding a procurement checklist. Keep what "
-            f"worked, keep the idea ({brief.single_idea or 'as briefed'}) within its evidence "
-            "boundary, and stay off "
-            "the ground already covered.\n\n" + _already_sent(previous)
-        )
+        if guided and gates.blocking:
+            sections.append(
+                "Make a narrow factual correction to the current email. Preserve the supported buyer "
+                "benefit and the exact commercial destination. Remove rejected claims from the subject, "
+                "preview, body and CTA. Remove their implications too, including when the opening "
+                "frames the same rejected mechanism as something the reader wants to avoid. "
+                "You may shorten or reconnect sentences for flow. Do not replace "
+                "a rejected claim with a new number, time estimate, customer story, buyer history or "
+                "promise about the trial. A plain invitation to start a documented trial is sufficient."
+            )
+            if brief.value_case.essential_proofs or brief.value_case.buyer_trigger:
+                sections.append(
+                    "Where the source review permits, retain the reason to act and the essential proofs. "
+                    "Omit or narrow any proof whose use would conflict with a factual finding.\n"
+                    + brief.value_case.render(set(brief.evidence_ids) - set(brief.forbidden_evidence_ids))
+                )
+            # The failed draft can inherit the error from the plan. Retain the
+            # offer, route, selected sources and restrictions for the repair.
+            brief = brief.model_copy(update={
+                "single_idea": "", "status_quo": "", "why_it_fails": "", "mechanism": "",
+                "belief_shift": "", "claim_conditions": [], "next_step_value": "",
+                "value_case": ValueCase(),
+            })
+            campaign = campaign.model_copy(update={"orientation": "", "promise": "", "arc": ""})
+        else:
+            sections.append(
+                "Revise the diagnosed problems and preserve what worked. If they could not say what "
+                "it sells, fix that first: one plain sentence naming "
+                "what this is, early enough that they reach it. A stopping point locates a problem; "
+                "it is not an order to delete the line. Use the critic's diagnosis and check it "
+                "against the evidence. Resolve doubts needed for the actual next step without "
+                "adding a procurement checklist. Keep what "
+                f"worked, keep the idea ({brief.single_idea or 'as briefed'}) within its evidence "
+                "boundary, and stay off "
+                "the ground already covered.\n\n" + _already_sent(previous)
+            )
         return await self._write(
             brief=brief,
             campaign=campaign,
@@ -273,6 +300,9 @@ class EmailWriter:
         # business. See EvidenceLedger.slice_for: the full ledger in a writing
         # prompt is both the largest cost in a run and the standing temptation
         # that the brief's `must_not_say` exists to resist.
+        intent = request.effective_intent
+        affiliate = intent.affiliate_purchase
+        guided = intent.guided_acquisition
         destination = brief.next_step_url or request.cta_url or ""
         action_evidence = artifacts.evidence_for_action(
             destination,
@@ -280,8 +310,9 @@ class EmailWriter:
         )
         # The brief picks the argument; what the page sells on is not its
         # call. See KnowledgeArtifacts.selling_facts.
+        offer_destination = (brief.merchant_offer_url or request.product_url) if guided else None
         selling = artifacts.selling_facts(
-            destination,
+            offer_destination or destination,
             excluded_ids=frozenset(brief.forbidden_evidence_ids),
         )
         slice_ = artifacts.evidence_for_writing(
@@ -296,6 +327,8 @@ class EmailWriter:
             )
             if brief.forbidden_evidence_ids else artifacts
         )
+        if guided:
+            prompt_artifacts = prompt_artifacts.for_acquisition_prompts()
         offer_sources = offer_source_excerpts(
             artifacts, self.corpus, offer_id=brief.offer_id,
             allowed_ids=prompt_artifacts.evidence.ids if brief.forbidden_evidence_ids else None,
@@ -316,7 +349,12 @@ class EmailWriter:
             {
                 "request": request.request,
                 "campaign_intent": request.effective_intent.render() + "\n" + campaign.interpretation,
-                "cta_destination": destination or "No fixed destination; use the supported brief.",
+                "affiliate_purchase": affiliate,
+                "guided_acquisition": guided,
+                "cta_destination": destination or (
+                    "No affiliate link supplied. Write the CTA label and leave the destination blank."
+                    if affiliate else "No fixed destination; use the supported brief."
+                ),
                 "reader": campaign.reader or "one person who has never heard of this company",
                 "segment": (
                     segment.render_for_writing()
@@ -350,7 +388,7 @@ class EmailWriter:
             if terms.entries else ""
         )
         fixed_sign_off = _fixed_sign_off(request, artifacts)
-        if request.sender_role:
+        if request.sender_role and not guided:
             message += (
                 "\n\nThe user's sender name/role is preserved in the separate SIGNOFF field: "
                 + (fixed_sign_off or request.sender)
@@ -369,7 +407,14 @@ class EmailWriter:
                 task=message,
             )
             try:
-                email = parse_email(response, brief.position, enforce_layout=False)
+                email = parse_email(response, brief.position, enforce_layout=False, require_sign_off=not guided)
+                destination = brief.next_step_url
+                if guided and destination and email.call_to_action.endswith(f" {destination}"):
+                    # Export attaches the planned link. Strip only an exact
+                    # duplicate so a conflicting URL remains visible to review.
+                    label = email.call_to_action.removesuffix(destination).rstrip(" —–-→|")
+                    if label:
+                        email = email.model_copy(update={"call_to_action": label})
                 if fixed_sign_off is not None:
                     email = email.model_copy(update={"sign_off": fixed_sign_off})
                 return email
@@ -478,6 +523,12 @@ def _comprehension_failure(read: PanelRead) -> str:
 def _fixed_sign_off(request: CampaignRequest, artifacts: KnowledgeArtifacts) -> str | None:
     """Sender identity comes from the user, independently of copy variation."""
     company = artifacts.business.company_name.strip()
+    if request.effective_intent.affiliate_purchase:
+        name = request.sender_name.strip()
+        return f"- {name}" if name else ""
+    if request.effective_intent.own_offer_acquisition:
+        name = request.sender_name.strip() or company
+        return f"- {name}" if name else ""
     if request.sender_role:
         identity = request.sender
         if company and company.casefold() not in identity.casefold():
@@ -497,6 +548,22 @@ def _sender(request: CampaignRequest, artifacts: KnowledgeArtifacts) -> str:
     placeholder no gate can catch.
     """
     company = artifacts.business.company_name or "the product"
+    if request.effective_intent.affiliate_purchase:
+        sign_off = _fixed_sign_off(request, artifacts)
+        identity = (f"Use the fixed sign-off {sign_off}." if sign_off else
+                    "Leave SIGNOFF empty. No sender name was supplied.")
+        return (
+            f"The sender recommends {company} independently. {identity} Keep the merchant and sender distinct. "
+            "Keep the sender's affiliate status out of the pitch and signature. "
+            "Avoid invented earnings, endorsements and personal experience."
+        )
+    if request.effective_intent.own_offer_acquisition:
+        sign_off = _fixed_sign_off(request, artifacts)
+        identity = f"Use the fixed sign-off {sign_off}." if sign_off else "Leave SIGNOFF empty."
+        return (
+            f"The sender writes on behalf of {company}, their own offer. {identity} "
+            "Speak as the business. Do not invent titles, personal history or results."
+        )
     if request.sender_role:
         return (
             f"The user supplied this sender identity: {request.sender}. "

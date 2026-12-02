@@ -154,6 +154,15 @@ def linkedin_contract() -> DeliverableContract:
     )
 
 
+def acquisition_contract() -> DeliverableContract:
+    return DeliverableContract(
+        kind=DeliverableKind.SINGLE_EMAIL,
+        count=1,
+        count_is_explicit=True,
+        evidence="the guided acquisition deliverable",
+    )
+
+
 def parse_contract(request: str) -> DeliverableContract:
     """Read the deliverable out of the user's own sentence."""
     match = _COUNT_BEFORE_RE.search(request) or _COUNT_AFTER_RE.search(request)

@@ -69,6 +69,24 @@ def test_render_uses_only_the_resolved_button_destination(session, provider, sch
     assert wrong not in html
 
 
+@pytest.mark.parametrize("link", [None, "https://tracking.example/go?ref=alice%2Bpromo&sub=offer"])
+def test_affiliate_export_preserves_tracking_parameters_and_has_no_merchant_fallback(session, provider, link):
+    brand = Brand(name="Notewright", website_url="https://notewright.example/")
+    session.add(brand)
+    session.commit()
+    campaign = make_campaign(session, brand=brand, cta_url=link)
+    email = parse_email(email_draft(cta="See the offer"), 1)
+    brief = EmailBrief(affiliate_purchase=True, next_step_url=link or "")
+    plain, html, _ = CampaignOrchestrator(session, provider).render_email(campaign, email, brief, artifacts_fixture())
+    assert html
+    if link:
+        assert f"See the offer → {link}" in plain
+        assert f'href="{link.replace("&", "&amp;")}"' in html
+    else:
+        assert "See the offer → https://" not in plain
+        assert ">See the offer</a>" not in html
+
+
 @pytest.fixture
 def session():
     engine = create_engine(
@@ -121,6 +139,7 @@ def add_document(
             source_type="website",
             content=content,
             source_url="https://example.com",
+            document_metadata={"web_extraction_version": 2},
         )
     )
     session.commit()

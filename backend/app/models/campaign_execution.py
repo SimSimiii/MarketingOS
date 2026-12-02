@@ -57,7 +57,11 @@ class CampaignExecution(SQLModel, table=True):
             reasons.append("Some drafts retain unresolved automatic checks.")
         elif any(email.get("unresolved") for email in emails):
             reasons.append("Some drafts retain unresolved strategy or review findings.")
-        if any(email.get("landed") is False or email.get("understood") is False for email in emails):
+        if any(
+            (email.get("read_reported") or report.get("reads_expected", True))
+            and (email.get("landed") is False or email.get("understood") is False)
+            for email in emails
+        ):
             reasons.append("Some drafts still need editorial review.")
         if result.get("run_status") in {"degraded", "budget_exhausted", "cancelled", "failed"} and not reasons:
             reasons.append("The run finished with unresolved review requirements.")

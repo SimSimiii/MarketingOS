@@ -213,20 +213,24 @@ class Email(BaseModel):
     postscript: str = ""
 
 
-def parse_email(text: str, position: int, *, enforce_layout: bool = True) -> Email:
+def parse_email(
+    text: str, position: int, *, enforce_layout: bool = True, require_sign_off: bool = True,
+) -> Email:
     """Turn one labelled-field draft into a validated `Email`.
 
     Raises `EmailCopyError` listing every problem at once, so a repair turn
     fixes them in one pass instead of surfacing them one at a time.
     """
     fields, body = _split_fields(text)
-    missing = [name for name in _REQUIRED_FIELDS if not fields.get(name)]
+    missing = [name for name in _REQUIRED_FIELDS if not fields.get(name)
+               and (name != "SIGNOFF" or require_sign_off)]
     if missing:
         raise EmailCopyError(
             f"these labelled fields are missing or empty: {', '.join(missing)}. "
             "Re-send the email with every label on its own line and BODY last."
         )
 
+    fields.setdefault("SIGNOFF", "")
     body = _strip_repeated_closing(body, fields)
     laid_out = reflow(body)
     if laid_out != body:
@@ -511,22 +515,22 @@ def render_email(email: Email, *, include_eyebrow: bool = False, cta_url: str = 
         strip_markup(email.body).strip(),
         "",
         f"{strip_markup(email.call_to_action)} → {cta_url}".rstrip(),
-        "",
-        strip_markup(email.sign_off),
     ]
+    if email.sign_off.strip():
+        blocks.extend(["", strip_markup(email.sign_off)])
     if email.postscript.strip():
         blocks.extend(["", _with_ps_prefix(strip_markup(email.postscript).strip())])
     return "\n".join(blocks)
 
 
-def render_review(email: Email) -> str:
+def render_review(email: Email, *, cta_url: str = "") -> str:
     """All authored copy that can ship in either text or branded HTML.
 
     The HTML template adds only brand identity, contact/footer lines and an
     unsubscribe link beyond these fields. Those are not marketing repetition.
     Keep the assembled CTA and P.S. here, including repeats already in BODY.
     """
-    return render_email(email, include_eyebrow=True)
+    return render_email(email, include_eyebrow=True, cta_url=cta_url)
 
 
 def _with_ps_prefix(postscript: str) -> str:

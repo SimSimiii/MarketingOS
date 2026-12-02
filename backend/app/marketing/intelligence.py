@@ -45,6 +45,7 @@ from app.market.relevance import (
     RelevanceStatus,
     claim_identity,
 )
+from app.marketing.briefs import BuyerTrigger
 from app.models.market import AudienceResearchRow
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -216,6 +217,25 @@ class CampaignIntelligence(BaseModel):
     def dossier_current(self) -> bool:
         return self.trace.dossier_status is DossierPosture.CURRENT
 
+    def buyer_triggers(self) -> dict[str, BuyerTrigger]:
+        if not self.research_loaded or not self.dossier_current:
+            return {}
+        return {
+            f"T{index}": BuyerTrigger(
+                text=item.text,
+                source_quotes={
+                    f"audience:{ref.source_id}:{number}": ref.quote
+                    for number, ref in enumerate(item.evidence, start=1)
+                },
+                qualification=item.inference_basis,
+            )
+            for index, item in enumerate(self.triggers, start=1)
+            if item.grounding == Grounding.GROUNDED
+            and any(ref.quote.strip() for ref in item.evidence)
+            and "Review required" not in item.inference_basis
+            and "Historical sources" not in item.inference_basis
+        }
+
     def render_for_strategy(self) -> str:
         """Compact and deterministic; source pages and the full ledger stay out."""
         lines = [
@@ -271,6 +291,9 @@ class CampaignIntelligence(BaseModel):
         )
         _render_observations(lines, "Incumbent behaviour", self.incumbent_behaviour)
         _render_observations(lines, "Verified triggers", self.triggers)
+        if triggers := self.buyer_triggers():
+            lines.append("Source-backed trigger choices for acquisition (use the ID if it motivates this offer):")
+            lines.extend(f"- [{id_}] {trigger.text}" for id_, trigger in triggers.items())
         _render_observations(lines, "Desired outcomes", self.desired_outcomes)
         if self.problems:
             lines.append("Verified problems (felt_need must come from one of these):")

@@ -27,6 +27,7 @@ import httpx
 from app.core.public_http import fetch_page, public_client
 from app.ingestion.documents import RawDocument, SourceType
 from app.ingestion.exceptions import LoaderError
+from app.ingestion.extraction_policy import WEB_EXTRACTION_VERSION
 from app.ingestion.loaders.html_extract import (
     extract_content,
     extract_link_candidates,
@@ -34,7 +35,7 @@ from app.ingestion.loaders.html_extract import (
     priority_of,
     within_source_site,
 )
-from app.ingestion.loaders.public_content import content_issues, is_access_wall
+from app.ingestion.loaders.public_content import content_issues, is_access_wall, needs_public_render
 from app.ingestion.loaders.rendered_page import render_public_html
 from app.ingestion.loaders.site_identity import read_identity
 
@@ -88,7 +89,7 @@ class SiteCrawler:
             if is_access_wall(title, body):
                 return page
             if (self._renderer is not None and render_attempts < 2
-                    and content_issues(body)):
+                    and needs_public_render(page.text, body)):
                 render_attempts += 1
                 rendered = await self._renderer(str(page.url), page.text)
                 if rendered:
@@ -212,6 +213,7 @@ def _to_document(url: str, html: str) -> RawDocument | None:
         source_type=SourceType.WEBSITE,
         fetched_at=datetime.now(UTC),
         metadata={"title": title, "description": description, "crawled": True, "content_issues": issues,
+                  "web_extraction_version": WEB_EXTRACTION_VERSION,
                   "identity": read_identity(html, url).as_metadata()},
     )
 

@@ -39,7 +39,7 @@ export function EditBriefDialog({ campaign }: { campaign: Campaign }) {
         product_url: value("product_url") || null, cta_url: value("cta_url") || null,
         target_market: value("target_market") || null, goals: value("goals") || null,
         sender_name: value("sender_name") || null, sender_role: value("sender_role") || null,
-        intent: intent ? { ...intent, desired_action: value("goals") } : null,
+        intent: intent ? { ...intent, desired_action: intent.affiliate_purchase ? intent.desired_action : value("goals") } : null,
       });
       setOpen(false);
       toast.success("Brief updated. No generation was started.");
@@ -65,7 +65,7 @@ export function EditBriefDialog({ campaign }: { campaign: Campaign }) {
         <CampaignIntentFields value={intent} onChange={setIntent} />
         <div className="grid gap-4 sm:grid-cols-2">
           {optionalFields.map(([field, label, maxLength]) => <div key={field} className="space-y-2">
-            <Label htmlFor={`edit-${field}`}>{label} <span className="text-muted-foreground">(optional)</span></Label>
+            <Label htmlFor={`edit-${field}`}>{field === "cta_url" && intent?.affiliate_purchase ? "Affiliate link" : label} <span className="text-muted-foreground">(optional)</span></Label>
             <Input id={`edit-${field}`} name={field} maxLength={maxLength} defaultValue={campaign[field] ?? ""} />
           </div>)}
         </div>

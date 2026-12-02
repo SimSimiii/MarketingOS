@@ -19,14 +19,26 @@ class CampaignIntent(BaseModel):
     announcement: str = Field(default="", max_length=6000)
     reason_now: str = Field(default="", max_length=4000)
     desired_action: str = Field(default="", max_length=2000)
+    affiliate_purchase: bool = False
+    own_offer_acquisition: bool = False
     required_fact: str = Field(default="", max_length=1000)
     required_source_url: str = Field(default="", max_length=2048)
 
     @model_validator(mode="after")
     def _required_source_has_a_question(self) -> "CampaignIntent":
+        if self.affiliate_purchase and self.own_offer_acquisition:
+            raise ValueError("Choose either your own offer or an affiliate offer.")
+        if self.guided_acquisition and self.objective != "acquisition":
+            raise ValueError("Choose the acquisition objective for this email.")
+        if self.guided_acquisition and self.reader_relationship == "customer":
+            raise ValueError("Acquisition targets prospective buyers.")
         if self.required_source_url.strip() and not self.required_fact.strip():
             raise ValueError("Enter the fact to check before selecting a source page.")
         return self
+
+    @property
+    def guided_acquisition(self) -> bool:
+        return self.affiliate_purchase or self.own_offer_acquisition
 
     def render(self) -> str:
         lines = [
@@ -42,6 +54,24 @@ class CampaignIntent(BaseModel):
             lines.append(f"User-requested next action: {self.desired_action}")
         if self.required_fact.strip():
             lines.append(f"User's required evidence question: {self.required_fact.strip()}")
+        if self.affiliate_purchase:
+            lines.append(
+                "Affiliate acquisition. Help a prospective buyer decide to buy the specified offer through "
+                "the affiliate's link. Start from a recognizable problem, show the most persuasive "
+                "supported benefit, resolve a real objection, and make the buying decision easy. "
+                "Keep the merchant and independent sender distinct. Use the exact affiliate link "
+                "when supplied. With no supplied link, leave the web destination blank."
+            )
+            return "\n".join(lines)
+        if self.own_offer_acquisition:
+            lines.append(
+                "Customer acquisition for the sender's own offer. Help a prospective buyer become "
+                "a customer. Start from a recognizable problem, explain what changes for them, "
+                "and use the best supported reason to choose the offer. Invite one documented "
+                "commercial step: purchase when that is the sales route, or a trial or demo when "
+                "that is how the product is bought. Preserve the exact link when supplied."
+            )
+            return "\n".join(lines)
         lines.append({
             "announcement": "Present the offering or stated change and its concrete relevance. A launch template alone establishes no release date or novelty. Do not turn this into a documentation tutorial by default.",
             "acquisition": "Earn a relevant first conversation or evaluation. Do not invent the recipient's pain, installed tools or past failures.",

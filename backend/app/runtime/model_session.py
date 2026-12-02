@@ -251,6 +251,7 @@ class ModelSession:
         tier: ModelTier,
         task: str,
         schema: type[T],
+        validate_output: Callable[[T], None] | None = None,
         template: str | None = None,
         variables: dict[str, Any] | None = None,
         system_prompt: str | None = None,
@@ -281,8 +282,13 @@ class ModelSession:
                 role, tier, model, system, message, template or "", tools=tools or [], max_turns=max_turns,
             )
             try:
-                return parse_model_json(response, schema)
-            except JsonOutputError as exc:
+                parsed = parse_model_json(response, schema)
+                if validate_output is not None:
+                    validate_output(parsed)
+                return parsed
+            except (JsonOutputError, ValueError) as exc:
+                if not isinstance(exc, JsonOutputError):
+                    exc = JsonOutputError(str(exc), raw_text=response)
                 last_error = exc
                 message = (
                     f"Your previous response was not valid {schema.__name__} JSON ({exc}).\n\n"

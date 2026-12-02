@@ -60,3 +60,15 @@ test('delivery warnings survive a completed process or legacy missing run_status
   assert.equal(executionReview('completed', { report: { delivered: 1, promised: 2 } }, null).label, 'Partial delivery');
   assert.equal(executionReview('completed', { report: { delivered: 1, promised: 1, emails: [{ landed: true, clean: true }] } }, null).needsReview, false);
 });
+
+test('a source-reviewed email without a cold read does not invent an editorial failure', () => {
+  const email = { clean: true, landed: false, understood: true, read_reported: false };
+  const result = { run_status: 'completed', report: { delivered: 1, promised: 1, emails: [email] } };
+  assert.equal(executionReview('completed', result, null).needsReview, false);
+  assert.equal(executionReview('completed', {
+    ...result, report: { ...result.report, emails: [{ ...email, clean: false }] },
+  }, null).needsReview, true);
+  assert.equal(executionReview('completed', {
+    ...result, report: { ...result.report, emails: [{ ...email, read_reported: true }] },
+  }, null).needsReview, true);
+});

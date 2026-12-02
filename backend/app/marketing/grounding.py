@@ -16,13 +16,13 @@ from app.ai.models import ModelTier
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.corpus import MARKDOWN_LINK_RE, SourceCorpus, contains_quote, fold
 from app.marketing.briefs import EmailBrief
-from app.marketing.email_copy import Email, render_review
+from app.marketing.email_copy import Email, render_review, strip_markup
 from app.marketing.gates import GateIssue, GateReport, GateSeverity
 from app.runtime.exceptions import OutputValidationError
 from app.runtime.model_session import ModelSession
 
 ROLE_ID = "claim_reviewer"
-REVIEW_VERSION = 3
+REVIEW_VERSION = 4
 MAX_FACT_CHARS = 48_000
 
 
@@ -57,6 +57,8 @@ class GroundingDecision(BaseModel):
     findings: list[ReviewFinding] = Field(max_length=12)
     summary: str = Field(min_length=1)
     benefit_retention: BenefitRetention | None = None
+    missing_essential_proof_ids: list[str] = Field(default_factory=list)
+    buyer_trigger_missing: bool = False
 
 
 class FactualRepair(BaseModel):
@@ -118,6 +120,10 @@ def _review_material(
     email: Email, brief: EmailBrief, artifacts: KnowledgeArtifacts, corpus: SourceCorpus | None,
 ) -> tuple[list[dict], dict[str, str]]:
     selected = {*brief.evidence_ids, *brief.next_step_evidence_ids}
+    if (brief.affiliate_purchase or brief.own_offer_acquisition) and brief.merchant_offer_url:
+        selected.update(artifacts.selling_facts(
+            brief.merchant_offer_url, excluded_ids=frozenset(brief.forbidden_evidence_ids),
+        ).ids)
     eligible = [entry for entry in artifacts.evidence.entries
                 if entry.id not in brief.forbidden_evidence_ids]
     eligible.sort(key=lambda entry: entry.id not in selected)
@@ -142,6 +148,9 @@ def _review_material(
         for index, hit in enumerate(corpus.search(render_review(email), limit=3)):
             sources[f"source:{index}"] = hit.render()[:3000]
         sources.update(destination_excerpts(brief, artifacts, corpus))
+    value = brief.value_case.for_evidence(selected - set(brief.forbidden_evidence_ids))
+    if value.buyer_trigger:
+        sources.update(value.buyer_trigger.source_quotes)
     return facts, sources
 
 
@@ -275,7 +284,9 @@ def factual_repair(
             or any(finding.kind in {"factual", "instruction"} for finding in decision.findings)):
         return None
     _, sources = _review_material(email, brief, artifacts, corpus)
-    text = render_review(email)
+    guided = brief.own_offer_acquisition or brief.affiliate_purchase
+    destination = absolute_destination(brief.next_step_url, "") if guided else ""
+    text = render_review(email, cta_url=destination)
     approved = [
         claim for claim in decision.claims
         if claim.status == "supported" and claim.text in text and claim.citations
@@ -310,14 +321,42 @@ def _hash(value: object) -> str:
                                      default=str).encode()).hexdigest()
 
 
+def _essential_proof_notes(decision: GroundingDecision, brief: EmailBrief) -> list[GateIssue]:
+    value = brief.value_case.for_evidence(set(brief.evidence_ids) - set(brief.forbidden_evidence_ids))
+    missing = set(decision.missing_essential_proof_ids)
+    notes = [
+        GateIssue(gate="essential-proof", severity=GateSeverity.ADVISORY,
+                  detail=f"Restore the supported substance of [{', '.join(proof.evidence_ids)}] to {proof.purpose}.")
+        for proof in value.essential_proofs if missing.intersection(proof.evidence_ids)
+    ]
+    if value.buyer_trigger and decision.buyer_trigger_missing:
+        notes.append(GateIssue(
+            gate="essential-proof", severity=GateSeverity.ADVISORY,
+            detail="Make the source-backed reason to act clear in the opening without claiming it happened to the reader.",
+        ))
+    return notes
+
+
 def review_key(email: Email, brief: EmailBrief, artifacts: KnowledgeArtifacts) -> str:
     # Editorial history is not a source of facts. Source/permission changes are.
     brief_data = brief.model_dump(mode="json")
     if not brief.user_request:
         brief_data.pop("user_request")
+    if not brief.own_offer_acquisition:
+        brief_data.pop("own_offer_acquisition")
+    if not brief.affiliate_purchase:
+        brief_data.pop("affiliate_purchase")
+    if not (brief.affiliate_purchase or brief.own_offer_acquisition):
+        brief_data.pop("declared_sender")
+        brief_data.pop("merchant_offer_url")
     for proposition in [brief_data, *brief_data["alternative_arguments"]]:
         if not proposition["destination_rejected"]:
             proposition.pop("destination_rejected")
+        if not proposition["value_case"]["essential_proofs"]:
+            proposition["value_case"].pop("essential_proofs")
+        if not proposition["value_case"]["buyer_trigger"]:
+            proposition["value_case"].pop("buyer_trigger")
+            proposition["value_case"].pop("buyer_trigger_id")
     return _hash({"version": REVIEW_VERSION, "email": email.model_dump(mode="json"),
                   "brief": brief_data,
                   "knowledge": {"business": artifacts.business.model_dump(mode="json"),
@@ -337,6 +376,9 @@ def reuse_review(report: GateReport, receipt: dict | None, *, email: Email,
     report.semantic_review = {**receipt, "key": key, "version": REVIEW_VERSION}
     if receipt.get("factual_repair"):
         report.issues.extend(_retention_notes(GroundingDecision.model_validate(receipt["decision"])))
+    saved = receipt.get("decision", {})
+    if saved.get("missing_essential_proof_ids") or saved.get("buyer_trigger_missing"):
+        report.issues.extend(_essential_proof_notes(GroundingDecision.model_validate(saved), brief))
     return report
 
 
@@ -348,19 +390,22 @@ class ClaimReviewer:
     async def review(self, *, email: Email, brief: EmailBrief, artifacts: KnowledgeArtifacts,
                      hints: GateReport, corpus: SourceCorpus | None = None,
                      repair: FactualRepair | None = None,
-                     pasted_text: str | None = None) -> GateReport:
+                     pasted_text: str | None = None,
+                     retry_references: bool = False) -> GateReport:
         key = review_key(email, brief, artifacts)
         if pasted_text is not None:
             key = _hash([key, pasted_text])
         cache_key = _hash([key, repair.model_dump(mode="json")]) if repair else key
-        if cache_key in self._cache:
+        if not retry_references and cache_key in self._cache:
             return self._cache[cache_key].model_copy(deep=True)
         facts, sources = _review_material(email, brief, artifacts, corpus)
         if repair:
             # The candidate's search may find different chunks. Keep the
             # literal excerpts previously checked against the original corpus.
             sources.update(repair.source_excerpts)
-        text = render_review(email) if pasted_text is None else pasted_text
+        guided = brief.affiliate_purchase or brief.own_offer_acquisition
+        destination = absolute_destination(brief.next_step_url, "") if guided else ""
+        text = render_review(email, cta_url=destination) if pasted_text is None else pasted_text
         # Planning suggestions are neither user instructions nor source facts.
         # Keep the selected proposition, exclusions and steering visible, and
         # let the reviewer establish the actual qualifications from citations.
@@ -368,6 +413,27 @@ class ClaimReviewer:
             "claim_conditions": [],
             "value_case": brief.value_case.model_copy(update={"decision_conditions": []}),
         })
+        business = artifacts.for_acquisition_prompts().business if guided else artifacts.business
+        def validate_references(decision: GroundingDecision) -> None:
+            errors = []
+            for index, claim in enumerate(decision.claims):
+                signature = (guided and email.sign_off and claim.text.strip() == strip_markup(email.sign_off).strip()
+                             and (email.sign_off == brief.declared_sender
+                                  or brief.declared_sender.startswith(f"{email.sign_off}, ")))
+                if claim.text not in text:
+                    errors.append(f"claims[{index}].text must quote a literal passage of this email")
+                if claim.status == "supported" and not claim.citations and not signature:
+                    errors.append(f"claims[{index}] needs a literal source citation")
+                for citation in claim.citations:
+                    if not _citation_matches(citation, sources):
+                        errors.append(f"claims[{index}] has invalid source/quote {citation.source_id!r}; "
+                                      "use a contiguous quote under its exact supplied source key")
+            for index, finding in enumerate(decision.findings):
+                if finding.text not in text:
+                    errors.append(f"findings[{index}].text must quote a literal passage of this email")
+            if errors:
+                raise ValueError("Invalid review references: " + "; ".join(errors[:8])
+                                 + ". Available source keys: " + ", ".join(sources))
         try:
             decision = await self._session.structured(
                 role=ROLE_ID, tier=ModelTier.BALANCED, template="claim_reviewer", tools=[],
@@ -376,18 +442,35 @@ class ClaimReviewer:
                            "facts": json.dumps(facts, ensure_ascii=False),
                            "sources": json.dumps(sources, ensure_ascii=False),
                            "offer": artifacts.offer.model_dump_json(),
-                           "business": artifacts.business.model_dump_json(),
+                           "business": business.model_dump_json(),
                            "hints": hints.render(), "destination": brief.next_step_url,
+                           "affiliate_purchase": brief.affiliate_purchase,
+                           "guided_acquisition": guided,
+                           "declared_sender": brief.declared_sender,
+                           "merchant_offer_url": brief.merchant_offer_url,
                            "repair_context": repair.render() if repair else ""},
-                task="Review this exact draft against the supplied sources and instructions.",
+                task=(
+                    "Review this unchanged draft again. The previous review had invalid source references. "
+                    "Match each citation to a literal contiguous excerpt under the exact source key, "
+                    "or flag unsupported claims. The earlier verdict does not carry forward."
+                    if retry_references else
+                    "Review this exact draft against the supplied sources and instructions."
+                ),
                 schema=GroundingDecision,
+                validate_output=validate_references,
             )
         except OutputValidationError:
-            return GateReport(issues=[GateIssue(gate="claim-review",
+            return GateReport(issues=[GateIssue(gate="review-unavailable",
                               detail="AI source review returned an invalid decision; this draft is not approved.")])
         issues: list[GateIssue] = []
         display_claims: list[ClaimAssessment] = []
         for claim in decision.claims:
+            if ((brief.affiliate_purchase or brief.own_offer_acquisition) and email.sign_off
+                    and (email.sign_off == brief.declared_sender
+                         or brief.declared_sender.startswith(f"{email.sign_off}, "))
+                    and claim.status == "supported" and not claim.citations
+                    and claim.text.strip() == strip_markup(email.sign_off).strip()):
+                continue
             anchored = claim.text in text
             if not anchored:
                 issues.append(GateIssue(gate="review-reference", detail="AI review cited a passage absent from this version."))
@@ -419,6 +502,8 @@ class ClaimReviewer:
                              and (not retention.revised_passage.strip() or retention.revised_passage not in text)))):
                 decision.benefit_retention = None
             issues.extend(_retention_notes(decision))
+        if guided:
+            issues.extend(_essential_proof_notes(decision, brief))
         report = GateReport(issues=issues)
         report.semantic_review = {"key": key, "approved": report.passed,
                                   "decision": decision.model_dump(mode="json"), "version": REVIEW_VERSION}

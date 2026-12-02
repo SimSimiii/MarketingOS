@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlmodel import Session
 
 from app.ingestion.documents import SourceType
+from app.ingestion.extraction_policy import WEB_EXTRACTION_VERSION
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.store import ArtifactScope, ArtifactStore, StoredArtifacts, fingerprint_documents
 from app.models.knowledge_document import KnowledgeDocument
@@ -45,6 +46,7 @@ def persist_recovered_material(
                 content=source.content, source_url=source.final_url,
                 word_count=len(source.content.split()),
                 document_metadata={"automatically_discovered": True,
+                                   "web_extraction_version": WEB_EXTRACTION_VERSION,
                                    "recovered_for": recovery.gap, "content_hash": source.content_hash},
             ))
             documents.append(document)

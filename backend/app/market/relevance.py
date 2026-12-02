@@ -22,8 +22,8 @@ from pydantic import BaseModel, Field
 
 from app.ai.model_router import ModelTier
 from app.knowledge.artifacts import Grounding, KnowledgeArtifacts, Objection
-from app.knowledge.corpus import fold
-from app.knowledge.decision_context import evidence_record, select_evidence
+from app.knowledge.corpus import contains_quote, fold
+from app.knowledge.decision_context import evidence_record, product_offer_pages, select_evidence
 from app.knowledge.ledger import (
     Evidence,
     EvidenceContext,
@@ -1526,19 +1526,46 @@ def _product_context(
     # that kind can therefore hide every actual plan. Anchor a small sample
     # of the offer's plans to matching ledger quotations, never to the model's
     # unsourced summary. Keep the ordinary selection cap and all conditions.
+    plan_names_by_source: dict[str, list[str]] = {}
     for plan in artifacts.offer.plans[:3]:
         provenance = plan.provenance
         if provenance is None or len(fold(provenance.quote)) < 12:
             continue
         fragments = [fold(part) for part in re.split(r"\.{3}|…", provenance.quote)
                      if len(fold(part)) >= 12]
-        match = next((entry for entry in artifacts.evidence.entries
-                      if entry.kind is EvidenceKind.PRICE
-                      and context_of(entry).claim_scope not in {"customer_outcome", "comparison", "launch"}
-                      and (not provenance.source or entry.source == provenance.source)
-                      and any(fragment in fold(entry.verbatim) for fragment in fragments)), None)
+        candidates = [
+            entry for entry in artifacts.evidence.entries
+            if entry.kind is EvidenceKind.PRICE
+            and context_of(entry).claim_scope not in {"customer_outcome", "comparison", "launch"}
+            and (not provenance.source or entry.source == provenance.source)
+        ]
+        anchor = next((entry for entry in candidates if entry.id == provenance.evidence_id), None)
+        match = anchor if anchor and contains_quote(anchor.verbatim, provenance.quote) else next(
+            (entry for entry in candidates if any(fragment in fold(entry.verbatim) for fragment in fragments)),
+            None,
+        )
         if match is not None:
             preferred.append(match.id)
+            if match.source and plan.name.strip():
+                plan_names_by_source.setdefault(match.source, []).append(plan.name)
+    # Keep a bounded set of additional scoped price terms from the same offer
+    # source. The price and the seller's own transaction fees travel together.
+    # This does not license terms for any other plan.
+    price_terms = [
+        entry.id for entry in artifacts.evidence.entries
+        if entry.id not in preferred and entry.kind is EvidenceKind.PRICE
+        and context_of(entry).claim_scope not in {"customer_outcome", "comparison", "launch"}
+        and any(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", entry.verbatim, re.IGNORECASE)
+                for name in plan_names_by_source.get(entry.source, ()))
+    ]
+    preferred.extend(price_terms[:6])
+    business = artifacts.business
+    product_pages = product_offer_pages(
+        artifacts.evidence, f"{business.what_it_does} {business.category}", query,
+    )
+    for page in product_pages:
+        preferred.extend(page["price_evidence_ids"])
+        preferred.extend(page["availability_or_purchase_evidence_ids"])
     selection = select_evidence(artifacts.evidence, query, preferred_ids=preferred, cap=24 if compact else 48,
                                 problem_queries=problem_queries)
     selected_ids = selection.ledger.ids
@@ -1571,6 +1598,7 @@ def _product_context(
                 "category": artifacts.business.category,
             },
             "selected_evidence_ledger": evidence,
+            "direct_product_offer_pages": product_pages,
             "evidence_selection": selection.render_manifest(),
             "capability_catalogue_available": capability_profile is not None,
             "constraint_catalogue_available": capability_profile is not None,

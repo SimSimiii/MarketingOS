@@ -8,6 +8,7 @@ from app.models.admin import AdminAuditLog, AdminUser
 from app.models.agent_execution import AgentExecution
 from app.models.auth_rate_limit import AuthRateLimit
 from app.models.brand import Brand
+from app.models.brand_report import BrandReport
 from app.models.campaign import Campaign
 from app.models.campaign_execution import CampaignExecution
 from app.models.campaign_run_state import CampaignRunState
@@ -58,6 +59,7 @@ __all__ = [
     "AudienceResearchRow",
     "AuthRateLimit",
     "Brand",
+    "BrandReport",
     "Campaign",
     "CampaignExecution",
     "CampaignRunState",

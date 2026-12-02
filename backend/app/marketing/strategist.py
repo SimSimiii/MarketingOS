@@ -31,6 +31,7 @@ from app.marketing.exceptions import StrategyError
 from app.marketing.grounding import (
     absolute_destination,
     captured_destination,
+    destination_excerpts,
     offer_source_excerpts,
 )
 from app.marketing.intelligence import CampaignIntelligence
@@ -155,6 +156,39 @@ def _render_recovery(
 
 def _spends_any(brief: CampaignBrief, evidence_ids: set[str]) -> bool:
     return any(evidence_ids.intersection(email.evidence_ids) for email in brief.emails)
+
+
+def _captured_offer_actions(
+    artifacts: KnowledgeArtifacts, corpus: SourceCorpus, identity_url: str,
+) -> dict[str, tuple[str, str]]:
+    actions = {}
+    for action in artifacts.offer.calls_to_action:
+        origin = (action.provenance.source if action.provenance else "") or identity_url
+        url = absolute_destination(action.url or "", origin)
+        if not url:
+            continue
+        excerpts = destination_excerpts(EmailBrief(next_step_url=url), artifacts, corpus)
+        link = next((excerpt for excerpt in excerpts.values() if "\nLiteral link: " in excerpt), "")
+        if link:
+            actions[action.reference_id] = (url, f"{action.label} ({action.intent})\n{link}")
+    return actions
+
+
+def _unsupported_steps(
+    brief: CampaignBrief, captured_actions: dict[str, tuple[str, str]],
+    corpus: SourceCorpus | None = None, identity_url: str = "",
+) -> list[EmailBrief]:
+    # A literal official link is destination provenance even when the compiler
+    # omitted it from the offer catalogue. Its promised meaning still needs the
+    # independent source review; URL presence alone never approves the copy.
+    return [
+        email for email in brief.emails
+        if email.call_to_action and email.next_step_value
+        and not email.next_step_evidence_ids
+        and (email.action_id not in captured_actions
+             or captured_actions[email.action_id][0] != email.next_step_url)
+        and not captured_destination(email.next_step_url, corpus, identity_url=identity_url)
+    ]
 
 
 def _recovered_next_step(
@@ -311,6 +345,7 @@ def _repair_argument_dependencies(
     intelligence: CampaignIntelligence | None,
     *,
     fixed_cta_url: str,
+    guided: bool = False,
 ) -> tuple[EmailBrief | ArgumentOption, bool]:
     """A rejected premise cannot keep its old benefit and CTA payoff alive.
 
@@ -331,6 +366,8 @@ def _repair_argument_dependencies(
     function = next((item for item in entries
                      if item.kind in {EvidenceKind.FEATURE, EvidenceKind.INTEGRATION}), None)
     anchor = function or next((item for item in entries if item.kind is EvidenceKind.PRICE), None)
+    # The dossier can license a product evaluation without a verified buyer problem.
+    conditional_evaluation = bool(guided and intelligence.dossier_current and not intelligence.problems and anchor)
     # Preserve the requested action. A failed premise requires another
     # strategic decision, not an automatic tutorial CTA.
     claim = anchor.claim if anchor else (
@@ -346,15 +383,24 @@ def _repair_argument_dependencies(
     updates = {
         "single_idea": claim,
         "felt_need": "", "status_quo": "", "why_it_fails": "",
+        "problem_ids": [],
         "mechanism": function.claim if function else "",
         "belief_shift": "", "objection": "",
         "value_case": ValueCase(),
-        "subject_strategy": "Respect the campaign objective and name only a supported proposition; do not imply novelty without user-provided or dated support.",
+        "subject_strategy": (
+            "Name the target's recognizable goal or difficulty as a conditional situation. "
+            "Follow it with the assigned documented function and its useful consequence."
+            if conditional_evaluation else
+            "Respect the campaign objective and name only a supported proposition; do not imply novelty without user-provided or dated support."
+        ),
         "next_step_decision": "",
         "next_step_value": "",
         "next_step_evidence_ids": [],
         "next_step_limit": limitation,
-        "argument_issue": "The proposed buyer problem is not linked to the assigned evidence. Select another complete argument while preserving campaign intent and action constraints.",
+        "argument_issue": (
+            normalized.argument_issue if conditional_evaluation else
+            "The proposed buyer problem is not linked to the assigned evidence. Select another complete argument while preserving campaign intent and action constraints."
+        ),
         "must_not_say": _distinct_constraints([*normalized.must_not_say, limitation]),
     }
     if isinstance(normalized, EmailBrief):
@@ -485,20 +531,43 @@ class Strategist:
                 })
         preferred = [item.evidence_id for item in intelligence.ranked_evidence
                      if str(item.band) in {"LEAD", "SUPPORT", "lead", "support"}] if intelligence else []
+        guided = request.effective_intent.guided_acquisition
+        options = steering_options(artifacts, positioning, claim_boundary(intelligence, artifacts))
+        excluded = set(intelligence.forbidden_evidence_ids) if intelligence else set()
+        if guided and request.steering is not None:
+            for option in options:
+                choice = request.steering.choice(option.id)
+                if choice == "exclude" and option.evidence_id:
+                    excluded.add(option.evidence_id)
+                elif choice == "include" and option.evidence_id and option.status == "usable":
+                    preferred.append(option.evidence_id)
         selection = select_evidence(
             prompt_artifacts.evidence,
             f"{request.request} {request.render_context()} {chosen_segment} "
             + (prompt_intelligence.render_for_strategy() if prompt_intelligence else ""),
             preferred_ids=preferred,
-            excluded_ids=frozenset(intelligence.forbidden_evidence_ids) if intelligence else frozenset(),
+            excluded_ids=excluded,
+            problem_queries=[item.statement for item in intelligence.problems] if guided and intelligence else None,
+            diversify_sources=guided,
         )
         prompt_artifacts = prompt_artifacts.model_copy(update={"evidence": selection.ledger})
+        if guided:
+            prompt_artifacts = prompt_artifacts.for_acquisition_prompts()
+        captured_actions = (
+            _captured_offer_actions(prompt_artifacts, corpus, request.source_identity_url)
+            if request.effective_intent.own_offer_acquisition else {}
+        )
         offer_sources = offer_source_excerpts(
             artifacts, corpus,
             allowed_ids=selection.ledger.ids if intelligence and intelligence.v2_claim_boundary else None,
         )
         variables = {
             "request": request.request,
+            "affiliate_purchase": request.effective_intent.affiliate_purchase,
+            "guided_acquisition": request.effective_intent.guided_acquisition,
+            "captured_acquisition_actions": "\n\n".join(
+                f"[{action_id}] {source}" for action_id, (_, source) in captured_actions.items()
+            ),
             # The user's steering beside their own words, so the plan is
             # chosen with it rather than corrected after it. The same choices
             # are fixed into the brief in code afterwards - see
@@ -507,12 +576,7 @@ class Strategist:
             "campaign_context": "\n\n".join(filter(None, (
                 request.render_context(),
                 repair_context,
-                render_for_strategy(
-                    request.steering,
-                    steering_options(
-                        artifacts, positioning, claim_boundary(intelligence, artifacts)
-                    ),
-                ),
+                render_for_strategy(request.steering, options),
             ))),
             "knowledge": selection.render_manifest() + "\n" + prompt_artifacts.render_for_strategy(),
             # The shape of what exists, above the facts themselves. A hundred
@@ -578,11 +642,7 @@ class Strategist:
         )
 
         count_wrong = contract.count_is_explicit and len(brief.emails) != contract.count
-        unsupported_steps = [
-            email for email in brief.emails
-            if email.call_to_action and email.next_step_value
-            and not email.next_step_evidence_ids
-        ]
+        unsupported_steps = _unsupported_steps(brief, captured_actions, corpus, request.source_identity_url)
         invalid_arguments = [email for email in brief.emails if email.argument_issue]
         recovered_ids = {entry.id for entry in recovery.evidence} if recovery else set()
         missing_recovery = bool(recovered_ids and not _spends_any(brief, recovered_ids))
@@ -602,7 +662,8 @@ class Strategist:
                     "assigned next_step_evidence_ids. For each, choose verified ledger ids "
                     "that prove what the action or destination actually lets the reader do, "
                     "and include those ids in evidence_ids too. If no such fact exists, "
-                    "change the action and its payoff to a supported first decision. Do not "
+                    "use a captured offer action and limit the payoff to what its link proves, "
+                    "or choose another supported action. Do not "
                     "treat generic account creation as proof that a test works."
                 )
             if invalid_arguments:
@@ -639,13 +700,11 @@ class Strategist:
                 corpus=corpus,
                 identity_url=request.source_identity_url,
             )
-            if any(
-                email.call_to_action and email.next_step_value
-                and not email.next_step_evidence_ids
-                for email in brief.emails
-            ):
+            if remaining_steps := _unsupported_steps(brief, captured_actions, corpus, request.source_identity_url):
                 raise StrategyError(
-                    "The strategy promises a next-step payoff without any assigned proof.",
+                    "The strategy promises a next-step payoff without any assigned proof: "
+                    + "; ".join(f"email {email.position}, action={email.action_id!r}, "
+                                f"destination={email.next_step_url!r}" for email in remaining_steps),
                     request=request.request,
                 )
 
@@ -705,6 +764,11 @@ class Strategist:
             )
         if request.channel is not None and request.channel.confirmed_context:
             brief.reader += f"\nUser-confirmed recipient context: {request.channel.confirmed_context}"
+        brief.acquisition_opportunities = [
+            item for item in brief.acquisition_opportunities
+            if guided and item.buyer_situation.strip() and item.reader_benefit.strip()
+            and item.evidence_ids and set(item.evidence_ids) <= selection.ledger.ids
+        ]
         brief.contract = contract
         if self.audit:
             self.audit[-1]["effective_plan"] = brief.model_dump(mode="json")
@@ -762,6 +826,8 @@ class Strategist:
         emails = brief.emails[: contract.count] if contract.count_is_explicit else brief.emails
         known_evidence = artifacts.evidence.ids
         cta_labels = {cta.label.lower() for cta in artifacts.offer.calls_to_action}
+        guided = bool(intent and intent.guided_acquisition)
+        buyer_triggers = intelligence.buyer_triggers() if intelligence and guided else {}
 
         normalized: list[EmailBrief] = []
         reframed_positions: list[int] = []
@@ -771,8 +837,11 @@ class Strategist:
             # The payoff proof is part of this argument. Models sometimes name
             # it in the dedicated field but forget to repeat it in the broad
             # evidence list; preserve that valid ID before enforcing the cap.
+            editorial_ids = [
+                id_ for proof in email.value_case.essential_proofs for id_ in proof.evidence_ids
+            ] if intent and intent.guided_acquisition else []
             requested_ids = list(dict.fromkeys([
-                *email.next_step_evidence_ids, *email.evidence_ids,
+                *email.next_step_evidence_ids, *editorial_ids, *email.evidence_ids,
             ]))
             unknown = [id_ for id_ in requested_ids if id_ not in known_evidence]
             if unknown:
@@ -837,7 +906,7 @@ class Strategist:
                     "nothing assigned is worse than something repeated",
                     position,
                 )
-            if len(assigned) > MAX_EVIDENCE_PER_EMAIL:
+            if not (intent and intent.guided_acquisition) and len(assigned) > MAX_EVIDENCE_PER_EMAIL:
                 # Kept in the strategist's own order: it ranked them, and the
                 # first ones are the proof it built the idea on.
                 logger.info(
@@ -886,8 +955,11 @@ class Strategist:
                     felt_need = intelligence.normalized_felt_need(felt_need, assigned, email.problem_ids)
                     status_quo = intelligence.normalized_status_quo(status_quo)
                     if email.felt_need.strip() and not felt_need:
-                        constraints = _distinct_constraints([*constraints,
-                            "No verified link connects this argument to the proposed buyer problem. Explain only the documented function; do not invent a pain, a switching story or a promised outcome."])
+                        constraints = _distinct_constraints([*constraints, (
+                            "There is no verified link to the proposed buyer problem. "
+                            "Keep any audience goal conditional and ground the benefit in the documented "
+                            "function; do not invent buyer history or promise an outcome."
+                        )])
                 caveats = intelligence.constraints_for(assigned, artifacts.evidence)
                 if intelligence.v2_claim_boundary:
                     constraints = _distinct_constraints(
@@ -1025,7 +1097,7 @@ class Strategist:
                             "must_not_say": alternative_constraints,
                             "claim_conditions": alternative_conditions,
                         }
-                    ), artifacts, intelligence, fixed_cta_url=fixed_cta_url,
+                    ), artifacts, intelligence, fixed_cta_url=fixed_cta_url, guided=guided,
                 )
                 alternative_arguments.append(_resolve_proposition_action(
                     repaired_alternative, artifacts, fixed_cta_url, corpus, identity_url,
@@ -1058,7 +1130,7 @@ class Strategist:
             )
             email, reframed = _repair_argument_dependencies(
                 brief.emails[position - 1], email, artifacts, intelligence,
-                fixed_cta_url=fixed_cta_url,
+                fixed_cta_url=fixed_cta_url, guided=guided,
             )
             email = _resolve_proposition_action(email, artifacts, fixed_cta_url, corpus, identity_url)
             if reframed:
@@ -1099,13 +1171,15 @@ class Strategist:
                         "strategist: alternative call to action %r is not on the offer sheet",
                         alternative.call_to_action,
                     )
-            email.value_case = email.value_case.for_evidence(
-                set(email.evidence_ids) - set(email.forbidden_evidence_ids)
-            )
-            for alternative in email.alternative_arguments:
-                alternative.value_case = alternative.value_case.for_evidence(
-                    set(alternative.evidence_ids) - set(email.forbidden_evidence_ids)
+            for argument in [email, *email.alternative_arguments]:
+                value = argument.value_case.for_evidence(
+                    set(argument.evidence_ids) - set(email.forbidden_evidence_ids)
                 )
+                trigger = buyer_triggers.get(value.buyer_trigger_id)
+                argument.value_case = value.model_copy(update={
+                    "buyer_trigger_id": value.buyer_trigger_id if trigger else "",
+                    "buyer_trigger": trigger,
+                })
             normalized.append(email)
             if email.single_idea:
                 spent.append(email.single_idea)
@@ -1120,6 +1194,8 @@ class Strategist:
                 + ", ".join(map(str, reframed_positions))
                 + ". A new proposition is needed to meet the original campaign objective; "
                 "the unsupported problem and dependent outcome were removed without changing the requested action."
+                if any(item.argument_issue for item in normalized if item.position in reframed_positions)
+                else "Present the audience goal conditionally and give a documented reason to evaluate the offer."
             )
         return brief
 

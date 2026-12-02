@@ -99,6 +99,8 @@ class Settings(BaseSettings):
     stripe_webhook_secret: str | None = None
     public_app_url: str = "http://localhost:3000"
     credit_billing_enabled: bool = False
+    # Optional private cache. Without S3, downloads render the saved snapshot.
+    report_bucket: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -86,6 +86,8 @@ export function AssetCard({
           <CardTitle className="text-base leading-snug">{asset.title}</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">{ASSET_LABELS[asset.asset_type] ?? asset.asset_type}</Badge>
+            {asset.asset_metadata?.affiliate_link_missing === true && <Badge variant="outline">Affiliate link missing</Badge>}
+            {asset.asset_metadata?.acquisition_link_missing === true && <Badge variant="outline">CTA link missing</Badge>}
             {asset.asset_metadata?.sequence_review_pending === true && <Badge variant="secondary">{asset.asset_metadata?.checkpoint === true ? "Recovered draft · " : ""}Sequence review pending</Badge>}
             {asset.asset_metadata?.edited === true && (
               <Badge variant="outline" title="Edited on request after the run; the original is kept">Edited</Badge>
