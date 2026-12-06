@@ -44,6 +44,7 @@ from app.ai.model_router import ModelTier
 from app.ingestion.documents import RawDocument
 from app.ingestion.exceptions import LoaderError
 from app.ingestion.loaders.site_crawler import SiteCrawler
+from app.ingestion.loaders.website_loader import WebsiteLoader
 from app.knowledge.artifacts import BusinessProfile, KnowledgeArtifacts
 from app.knowledge.corpus import fold
 from app.knowledge.decision_context import evidence_record, select_evidence
@@ -199,6 +200,7 @@ class RivalScout:
         public_page_requests: dict[str, str] | None = None,
         *,
         compact: bool = False,
+        product_focus: str = "",
     ) -> _LeadList:
         """Who else sells to this buyer. The one step that reads the open web.
 
@@ -219,6 +221,7 @@ class RivalScout:
                 "known": already,
                 "public_page_requests": json.dumps(public_page_requests or {}, ensure_ascii=False),
                 "limit": limit,
+                "product_focus": product_focus,
             },
             task=(
                 "Search the web now and report who this company's buyer is really "
@@ -233,7 +236,8 @@ class RivalScout:
         )
 
     async def profile_all(self, leads: list[RivalLead], *, artifacts: KnowledgeArtifacts | None = None,
-                          previous: list[RivalProfile] | None = None) -> list[RivalProfile]:
+                          previous: list[RivalProfile] | None = None,
+                          exact_offer: bool = False) -> list[RivalProfile]:
         semaphore = asyncio.Semaphore(_PROFILE_CONCURRENCY)
 
         async def one(lead: RivalLead) -> RivalProfile:
@@ -242,12 +246,12 @@ class RivalScout:
                             and item.name.casefold() == lead.name.casefold()), None)
                 if old and not lead.public_urls:
                     lead = lead.model_copy(update={"public_urls": old.public_urls})
-                return await self.profile(lead, artifacts=artifacts, previous=old)
+                return await self.profile(lead, artifacts=artifacts, previous=old, exact_offer=exact_offer)
 
         return list(await asyncio.gather(*(one(lead) for lead in leads)))
 
     async def profile(self, lead: RivalLead, *, artifacts: KnowledgeArtifacts | None = None,
-                      previous: RivalProfile | None = None) -> RivalProfile:
+                      previous: RivalProfile | None = None, exact_offer: bool = False) -> RivalProfile:
         """Read one competitor's pages and record what they promise.
 
         No web tool is used here at all - the crawl is our own, and the model
@@ -265,20 +269,25 @@ class RivalScout:
             artifacts.business.what_it_does if artifacts else "",
             *(entry.claim for entry in artifacts.evidence.entries if artifacts),
         ]) if artifacts else lead.why
+        async def read(url: str) -> list[RawDocument]:
+            if exact_offer:
+                return [await WebsiteLoader().load(url)]
+            return await self._crawler.crawl(url, focus=focus)
+
         try:
-            pages = await self._crawler.crawl(lead.url, focus=focus)
+            pages = await read(lead.url)
         except LoaderError as exc:
             logger.info("rivals: could not read %s (%s)", lead.url, exc)
             pages = []
 
         # Read only fallback URLs actually found in discovery, never guessed
         # marketing paths. All crawls retain the public HTTP safety boundary.
-        if not _material(pages).strip():
+        if not exact_offer and not _material(pages).strip():
             for url in lead.public_urls[:2]:
                 if _source_key(url) == _source_key(lead.url):
                     continue
                 try:
-                    pages = await self._crawler.crawl(url, focus=focus)
+                    pages = await read(url)
                 except LoaderError:
                     continue
                 if _material(pages).strip():
@@ -306,7 +315,7 @@ class RivalScout:
             "version": 3, "template": self._session.template_fingerprint("rival_profile"),
             "schema": _ExtractedProfile.model_json_schema(),
             "lead": lead.model_dump(exclude={"public_urls"}),
-            "ours": our_context, "material": material,
+            "ours": our_context, "material": material, "exact_offer": exact_offer,
         }, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if (previous and previous.verified and (previous.claims.claims or previous.proof_shown)
                 and previous.source_fingerprint == fingerprint):
@@ -320,7 +329,7 @@ class RivalScout:
             tier=ModelTier.BALANCED,
             template="rival_profile",
             variables={"name": lead.name, "url": lead.url, "material": material,
-                       "discovery_reason": lead.why, "our_context": our_context},
+                       "discovery_reason": lead.why, "our_context": our_context, "exact_offer": exact_offer},
             task=(
                 "Read the pages above and report what this company promises. Quote them "
                 "verbatim for every claim."

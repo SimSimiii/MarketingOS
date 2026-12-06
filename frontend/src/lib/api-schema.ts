@@ -18,8 +18,8 @@ export interface ApiSchemas {
   "Body_upload_file_api_knowledge_upload_post": { "file": string; "campaign_id"?: (string | null); "brand_id"?: (string | null); "title"?: (string | null); };
   "BrandCreateRequest": { "name": string; "website_url"?: (string | null); };
   "BrandIdentityRead": { "logo_url"?: (string | null); "primary_color"?: (string | null); "notes"?: Array<string>; };
-  "BrandOverviewRead": { "id": string; "name": string; "website_url": (string | null); "logo_url"?: (string | null); "primary_color"?: (string | null); "footer_lines"?: (Array<string> | null); "unsubscribe_url"?: (string | null); "created_at": string; "updated_at": string; "sources"?: number; "campaigns"?: number; "knowledge_version"?: (number | null); "compiled_at"?: (string | null); "rivals"?: number; "scanned_at"?: (string | null); "pending_proof"?: number; "unseen_alerts"?: number; };
-  "BrandRead": { "id": string; "name": string; "website_url": (string | null); "logo_url"?: (string | null); "primary_color"?: (string | null); "footer_lines"?: (Array<string> | null); "unsubscribe_url"?: (string | null); "created_at": string; "updated_at": string; };
+  "BrandOverviewRead": { "id": string; "name": string; "website_url": (string | null); "logo_url"?: (string | null); "primary_color"?: (string | null); "footer_lines"?: (Array<string> | null); "unsubscribe_url"?: (string | null); "created_at": string; "updated_at": string; "product_offer"?: (ApiSchemas["ProductOfferRead"] | null); "sources"?: number; "campaigns"?: number; "knowledge_version"?: (number | null); "compiled_at"?: (string | null); "rivals"?: number; "scanned_at"?: (string | null); "pending_proof"?: number; "unseen_alerts"?: number; };
+  "BrandRead": { "id": string; "name": string; "website_url": (string | null); "logo_url"?: (string | null); "primary_color"?: (string | null); "footer_lines"?: (Array<string> | null); "unsubscribe_url"?: (string | null); "created_at": string; "updated_at": string; "product_offer"?: (ApiSchemas["ProductOfferRead"] | null); };
   "BrandReportRead": { "id": string; "brand_id": string; "brand_name": string; "created_at": string; "options": ApiSchemas["ReportOptions"]; "section_titles": Array<string>; };
   "BrandStyleUpdate": { "logo_url"?: (string | null); "primary_color"?: (string | null); "footer_lines"?: (Array<string> | null); "unsubscribe_url"?: (string | null); };
   "BuyerPhrase": { "text": string; "kind"?: ApiSchemas["BuyerPhraseKind"]; "evidence": ApiSchemas["EvidenceReference"]; };
@@ -89,8 +89,8 @@ export interface ApiSchemas {
   "ExecutionStatus": "pending" | "running" | "completed" | "failed" | "cancelled";
   "ExecutionTimeline": { "execution_id": string; "events"?: Array<{ [key: string]: unknown; }>; "last_event_id"?: number; "is_running"?: boolean; };
   "FactCategory": "proof" | "commercial" | "product" | "technical" | "trust" | "market" | "operations" | "company" | "brand";
-  "FirstCampaignRequest": { "objective": string; };
-  "FirstEmailScope": { "request"?: string; "status"?: "addressed" | "partial" | "unknown"; "workflow"?: string; "evidence_ids"?: Array<string>; "setup_conditions"?: Array<string>; "excluded_promises"?: Array<string>; "unmet_user_requirements"?: Array<string>; "audience_decision_question"?: (string | null); };
+  "FirstCampaignRequest": { "objective": string; "offer_page_url"?: (string | null); };
+  "FirstEmailScope": { "request"?: string; "status"?: "addressed" | "partial" | "unknown"; "workflow"?: string; "evidence_ids"?: Array<string>; "setup_conditions"?: Array<string>; "excluded_promises"?: Array<string>; "unmet_user_requirements"?: Array<string>; "audience_decision_question"?: (string | null); "product_page_url"?: (string | null); };
   "FitVerdict": "SOLVED" | "ADDRESSED" | "PARTIAL" | "UNSUPPORTED" | "IMMATERIAL" | "OFF_LIMITS";
   "GateIssue": { "gate": string; "detail": string; "severity"?: ApiSchemas["GateSeverity"]; };
   "GateSeverity": "blocking" | "advisory";
@@ -98,7 +98,7 @@ export interface ApiSchemas {
   "Grounding": "grounded" | "inferred" | "user_stated" | "vendor_claim";
   "GroundingDecision": { "verdict": "supported" | "revise" | "uncertain"; "claims": Array<ApiSchemas["ClaimAssessment"]>; "findings": Array<ApiSchemas["ReviewFinding"]>; "summary": string; "benefit_retention"?: (ApiSchemas["BenefitRetention"] | null); "missing_essential_proof_ids"?: Array<string>; "buyer_trigger_missing"?: boolean; };
   "HTTPValidationError": { "detail"?: Array<ApiSchemas["ValidationError"]>; };
-  "JobStatusRead": { "kind": string; "state": string; "message": string; "log"?: Array<string>; "started_at": string; "finished_at"?: (string | null); "error"?: string; "summary"?: string; "found"?: number; "brand_id"?: (string | null); "brand_name"?: string; "calls"?: number; "input_tokens"?: number; "output_tokens"?: number; "cache_read_tokens"?: number; "cost_usd"?: number; "campaign_id"?: (string | null); "audience"?: string; };
+  "JobStatusRead": { "kind": string; "state": string; "message": string; "log"?: Array<string>; "started_at": string; "finished_at"?: (string | null); "error"?: string; "summary"?: string; "found"?: number; "brand_id"?: (string | null); "brand_name"?: string; "calls"?: number; "input_tokens"?: number; "output_tokens"?: number; "cache_read_tokens"?: number; "cost_usd"?: number; "campaign_id"?: (string | null); "audience"?: string; "objective"?: string; "preparation_steps"?: { [key: string]: "running" | "ready" | "reused" | "needs_input"; }; "audience_attempt"?: number; };
   "KnowledgeArtifactsRead": { "version": number; "compiled_at": string; "evidence_count": number; "segments": Array<string>; "gaps": Array<string>; "voice_learned": boolean; "artifacts": { [key: string]: unknown; }; "acquisition_angles"?: Array<ApiSchemas["SteeringOption"]>; };
   "KnowledgeBaseRead": { "brand_id"?: (string | null); "campaign_id"?: (string | null); "version": number; "compiled_at"?: (string | null); "total": number; "citable_total": number; "headline_total": number; "shelves": Array<ApiSchemas["KnowledgeShelfRead"]>; "open_questions": Array<string>; };
   "KnowledgeDocumentRead": { "id": string; "campaign_id": (string | null); "brand_id"?: (string | null); "title": string; "source_type": ApiSchemas["SourceType"]; "source_url": (string | null); "word_count": number; "created_at": string; "content": string; };
@@ -126,6 +126,8 @@ export interface ApiSchemas {
   "ProblemFit": { "problem_id": string; "verdict": ApiSchemas["FitVerdict"]; "evidence_ids"?: Array<string>; "capability_ids"?: Array<string>; "blocked_by"?: Array<string>; "caveat"?: string; "why"?: string; "materiality_basis"?: string; };
   "ProductCapability": { "id": string; "label": string; "description"?: string; "state"?: ApiSchemas["CapabilityState"]; "evidence"?: Array<ApiSchemas["CapabilityEvidence"]>; "aliases"?: Array<string>; "customer_copy_visibility"?: ApiSchemas["ClaimVisibility"]; "note"?: string; "unlicensed_evidence_ids"?: Array<string>; "origin"?: string; };
   "ProductClaim": { "text": string; "visibility"?: ApiSchemas["ClaimVisibility"]; "evidence_ids"?: Array<string>; "reason"?: string; };
+  "ProductOfferCreate": { "name": string; "url": string; };
+  "ProductOfferRead": { "id": string; "parent_brand_id": string; "name": string; "url": string; };
   "ProofCandidateRead": { "id": string; "kind": string; "claim": string; "verbatim": string; "url": string; "attributed_to": string; "venue": string; "confidence": number; "verification_status"?: string; "context"?: (ApiSchemas["EvidenceContext"] | null); "caveat": string; "status": ApiSchemas["ProofStatus"]; "evidence_id": string; "found_at": string; "decided_at": (string | null); };
   "ProofDecision": { "approved": boolean; };
   "ProofStatus": "pending" | "approved" | "rejected";

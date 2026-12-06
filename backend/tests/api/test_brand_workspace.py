@@ -16,9 +16,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session
 
+from app.ingestion.documents import SourceType
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.ledger import Evidence, EvidenceKind, EvidenceLedger
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
+from app.models.knowledge_document import KnowledgeDocument
 from app.models.market import ProofCandidateRow, RadarEventRow
 from app.orchestration import background_jobs
 from tests.api.test_knowledge_base import compile_for_brand
@@ -37,6 +39,57 @@ def test_a_brand_is_readable_on_its_own(client: TestClient):
 
     assert response.status_code == 200, response.text
     assert response.json()["name"] == "Notewright"
+
+
+def test_product_offers_keep_their_sources_and_destination_under_one_brand(client, engine):
+    brand = make_brand(client, "Field & Form")
+    endpoint = f"/api/brands/{brand['id']}/products"
+    table_page = {"name": "Extendable oak table", "url": "https://shop.example/tables/oak?variant=160"}
+    digital_page = {"name": "Room planner download", "url": "https://shop.example/digital/room-planner"}
+    products = []
+    for page in (table_page, digital_page):
+        created = client.post(endpoint, json=page)
+        assert created.status_code == 201, created.text
+        product = created.json()
+        products.append(product)
+        assert client.get(f"/api/brands/{product['id']}").json()["product_offer"] == product
+        assert client.post(endpoint, json=page).json()["id"] == product["id"]
+    assert client.get(endpoint).json() == products
+    assert [row["id"] for row in client.get("/api/brands").json()] == [brand["id"]]
+    included = client.get("/api/brands?include_products=true").json()
+    assert {row["id"] for row in included} == {brand["id"], *(product["id"] for product in products)}
+    assert client.get(f"/api/brands/{products[0]['id']}/products").status_code == 404
+
+    with Session(engine) as db:
+        for product, sibling in zip(products, reversed(products), strict=True):
+            db.add(KnowledgeDocument(
+                title=product["name"], source_type=SourceType.WEBSITE, source_url=product["url"],
+                content=f"Details for {product['name']}.", brand_id=UUID(product["id"]),
+            ))
+            db.add(KnowledgeDocument(
+                title=sibling["name"], source_type=SourceType.WEBSITE, source_url=sibling["url"],
+                content=f"Other offer: {sibling['name']}.", brand_id=UUID(product["id"]),
+            ))
+        db.commit()
+        for product in products:
+            corpus = ArtifactStore(db).corpus_for(ArtifactScope(brand_id=UUID(product["id"])))
+            assert corpus.product_focus == product["name"]
+            assert [document.source for document in corpus.documents] == [product["url"]]
+        assert ArtifactStore(db).corpus_for(ArtifactScope(brand_id=UUID(brand["id"]))).is_empty
+
+    for product, sibling in zip(products, reversed(products), strict=True):
+        payload = {
+            "brand_id": product["id"], "name": product["name"],
+            "request": "Write exactly one email introducing the selected product to new buyers.",
+            "intent": {"objective": "acquisition", "own_offer_acquisition": True},
+        }
+        rejected = client.post("/api/campaigns", json={**payload, "cta_url": sibling["url"]})
+        assert rejected.status_code == 422
+        prepared = client.post("/api/campaigns", json=payload)
+        assert prepared.status_code == 201, prepared.text
+        assert prepared.json()["cta_url"] == prepared.json()["product_url"] == product["url"]
+        stranger = client.post("/api/knowledge", json={"brand_id": product["id"], "url": sibling["url"]})
+        assert stranger.status_code == 422
 
 
 @pytest.mark.parametrize("distributed", [False, True])

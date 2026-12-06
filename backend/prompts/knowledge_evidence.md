@@ -18,11 +18,21 @@ email needs your permission to be vague.
 
 Keep the company's identity and relevant company-wide facts, but do not inventory every
 employee, their location, team-directory filters, sharing buttons or article navigation.
+{% if product_focus | default('') %}
+The user selected this product: {{ product_focus }}. This name is a scope filter.
+Extract claims only when the text assigns them to this offer or explicitly applies
+them to it. Ignore related products, recommendations, comparison rows for other
+models, and ambiguous specs. Preserve which variant, edition, or plan a claim is
+for. If a variant is uncertain, omit its price, dimensions, features or availability.
+{% endif %}
 {% if compact | default(false) %}
 For the first campaign, return at most 12 facts for this reading. Prioritize a concrete
 buyer task, the product mechanism and benefit, proof and a usable next step. Cover
 material price, security or setup conditions when present. Quote only the shortest
 complete passage that supports each claim, including any condition that qualifies it.
+If the reading contains several different retail product pages, retain a useful
+mechanism for each documented offer before adding secondary facts about one of them.
+Keep each mechanism and any price or availability statement tied to its own product.
 {% endif %}
 An implementation built by a customer is not a native product capability. Keep its actual
 owner in subject and use third_party when describing the third-party tool itself.

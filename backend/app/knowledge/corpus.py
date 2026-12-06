@@ -161,6 +161,7 @@ class SourceCorpus:
     documents: list[Document] = field(default_factory=list)
     chunks: list[Chunk] = field(default_factory=list)
     _document_frequency: Counter[str] = field(default_factory=Counter, repr=False)
+    product_focus: str = ""
 
     @classmethod
     def from_documents(cls, documents: list[Document]) -> "SourceCorpus":

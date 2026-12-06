@@ -414,6 +414,7 @@ export function createApi(auth: AuthSource) {
     deleteKnowledgeDocument: (id: string) => request<void>(`/knowledge/${id}`, { method: "DELETE" }),
 
     listBrands: () => request<Brand[]>("/brands"),
+    listCampaignWorkspaces: () => request<Brand[]>("/brands?include_products=true"),
     /** Every brand with the state of its own workspace - sources, compiled
      * knowledge, competitors, waiting proof and unseen alerts - in one request
      * rather than three per brand. */
@@ -421,6 +422,12 @@ export function createApi(auth: AuthSource) {
     getBrand: (id: string) => request<Brand>(`/brands/${id}`),
     createBrand: (data: BrandCreateRequest) =>
       request<Brand>("/brands", { method: "POST", body: JSON.stringify(data) }),
+    listProductOffers: (brandId: string) =>
+      request<ApiSchemas["ProductOfferRead"][]>(`/brands/${brandId}/products`),
+    createProductOffer: (brandId: string, data: ApiSchemas["ProductOfferCreate"]) =>
+      request<ApiSchemas["ProductOfferRead"]>(`/brands/${brandId}/products`, {
+        method: "POST", body: JSON.stringify(data),
+      }),
     getBrandKnowledge: (id: string) => request<BrandKnowledge>(`/brands/${id}/knowledge`),
     /** How this brand's email looks once it is rendered. Every field optional —
      * a brand with none of it set still renders, with its name as a wordmark. */
@@ -491,9 +498,9 @@ export function createApi(auth: AuthSource) {
       request<MarketJob>(`/market/${brandId}/proof/hunt`, { method: "POST" }),
     /** Where the running (or last finished) job for one brand got to. */
     getMarketJob: (brandId: string) => request<MarketJob | null>(`/market/${brandId}/job`),
-    prepareFirstCampaign: (brandId: string, objective: string) => request<MarketJob>(`/market/${brandId}/first-campaign`, {
+    prepareFirstCampaign: (brandId: string, data: ApiSchemas["FirstCampaignRequest"]) => request<MarketJob>(`/market/${brandId}/first-campaign`, {
       method: "POST",
-      body: JSON.stringify({ objective }),
+      body: JSON.stringify(data),
     }),
     /** Every market job this server knows about, running ones first. Not
      * brand-scoped: the live board asks what is happening anywhere. */

@@ -5,6 +5,7 @@ from sqlmodel import Session, col, select
 from app.auth.principal import Principal
 from app.auth.scope import may_read, owned
 from app.models.brand import Brand
+from app.models.product_offer import ProductOffer
 from app.repositories.base import BaseRepository
 
 
@@ -38,8 +39,10 @@ class BrandRepository(BaseRepository[Brand]):
             return brand
         return brand if may_read(brand, self.principal) else None
 
-    def list_all(self) -> list[Brand]:
+    def list_all(self, *, include_product_scopes: bool = True) -> list[Brand]:
         statement = select(Brand).order_by(col(Brand.created_at).desc())
+        if not include_product_scopes:
+            statement = statement.where(col(Brand.id).not_in(select(ProductOffer.id)))
         if self.principal is not None:
             statement = owned(statement, Brand, self.principal)
         return list(self.session.exec(statement))

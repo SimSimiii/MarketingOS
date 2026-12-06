@@ -16,7 +16,7 @@ from app.ai.model_router import ModelRouter
 from app.ai.roles import validate_overrides
 from app.core.config import PROMPTS_DIR, get_settings
 from app.knowledge.compiler import KnowledgeCompiler
-from app.knowledge.store import ArtifactScope, ArtifactStore, build_corpus, fingerprint_documents
+from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
 from app.models.brand import Brand
 from app.runtime.events import EventBus
 from app.runtime.model_session import ModelSession, RoleCall
@@ -126,7 +126,7 @@ async def _compile(
             version = previous.version if previous else 0
             documents = store.source_documents(scope)
             fingerprint = fingerprint_documents(documents)
-            corpus = build_corpus(documents)
+            corpus = store.corpus_for(scope)
         if corpus.is_empty:
             raise ValueError("Add a source containing text before compiling.")
         def record(call: RoleCall) -> None:

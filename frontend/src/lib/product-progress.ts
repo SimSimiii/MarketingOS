@@ -1,3 +1,22 @@
+import type { MarketJob } from "./types";
+
+const PREPARATION_STEPS = [
+  ["sources", "Read the offer sources"],
+  ["product", "Verify the product facts"],
+  ["alternatives", "Check competing offers"],
+  ["buyers", "Identify potential buyers"],
+  ["fit", "Match the offer to a buyer"],
+  ["brief", "Prepare the email brief"],
+] as const;
+
+export function firstCampaignProgress(job: Pick<MarketJob, "state" | "preparation_steps">) {
+  const steps = job.preparation_steps ?? {};
+  return PREPARATION_STEPS.map(([id, label]) => {
+    const state = steps[id] ?? ("pending" as const);
+    return { id, label, state: state === "running" && job.state !== "running" ? ("stopped" as const) : state };
+  });
+}
+
 /** Presentation only: keep diagnostics intact, but describe work in customer terms.
  * Used for both saved history and current progress, including older job receipts. */
 export function executionReview(status: string, result: Record<string, unknown> | null, error: string | null) {

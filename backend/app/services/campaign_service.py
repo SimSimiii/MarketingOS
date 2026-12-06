@@ -33,6 +33,7 @@ from app.models.generated_asset import GeneratedAsset
 from app.models.knowledge_artifacts import KnowledgeArtifactSet
 from app.models.knowledge_document import KnowledgeDocument
 from app.models.market import ProspectRow
+from app.models.product_offer import ProductOffer
 from app.orchestration import execution_manager
 from app.orchestration.execution_registry import registry
 from app.repositories.agent_execution_repository import AgentExecutionRepository
@@ -109,6 +110,18 @@ class CampaignService:
 
     # --------------------------------------------------------------- CRUD
 
+    def _bind_product_offer(
+        self, brand_id: UUID | None, fields: dict, intent: CampaignIntent | None,
+    ) -> None:
+        product = self._session.get(ProductOffer, brand_id) if brand_id else None
+        if product is None:
+            return
+        if not intent or not intent.own_offer_acquisition or intent.affiliate_purchase:
+            raise CampaignTargetError("This product workspace prepares own-offer acquisition emails.")
+        if any(fields.get(key) not in {None, "", product.url} for key in ("product_url", "cta_url")):
+            raise CampaignTargetError("Use the saved product page as the campaign destination.")
+        fields.update(product_url=product.url, cta_url=product.url)
+
     def create_campaign(self, data: CampaignCreateRequest) -> Campaign:
         fields = data.model_dump(
             exclude={"policy_preset", "model_overrides", "force_recompile", "email_tier", "strategy_mode"}
@@ -146,6 +159,7 @@ class CampaignService:
             BrandRepository(self._session, self._principal).get(data.brand_id) is None
         ):
             raise CampaignTargetError("That brand does not exist.")
+        self._bind_product_offer(data.brand_id, fields, data.intent)
         return self._campaigns.create(
             Campaign(
                 **fields,
@@ -225,7 +239,9 @@ class CampaignService:
             )
         if campaign.channel and data.intent and data.intent.guided_acquisition:
             raise CampaignTargetError("Guided acquisition is an email campaign.")
-        for field, value in data.model_dump().items():
+        fields = data.model_dump()
+        self._bind_product_offer(campaign.brand_id, fields, data.intent)
+        for field, value in fields.items():
             setattr(campaign, field, value)
         campaign.updated_at = datetime.now(UTC)
         return self._campaigns.update(campaign)

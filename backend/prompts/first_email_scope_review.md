@@ -14,6 +14,14 @@ A generic capability quote cannot establish that an advanced mode is included
 in a free or named plan. Claims about protection of sensitive data need the
 specific plan and setup. Check these relationships across the whole workflow.
 
+When the candidate sets product_page_url and the request permits viewing a
+specific offer as its buying step, confirm that exact URL is the source of a
+cited official record for the offered product. Verify the audience's use with
+the evidence and keep the action to viewing the offer. Drop all price, discount,
+stock, delivery and immediate-purchase promises. Preserve product_page_url
+only for that supported route. No such restriction can satisfy a user who
+explicitly required those terms or an audience whose essential need is unmet.
+
 Return the smallest useful workflow supported for one coherent route. When a
 detail is unsupported or unclear, remove it if the workflow remains useful.
 Treat an evidence record's summary as a pointer. Its literal quote must establish the

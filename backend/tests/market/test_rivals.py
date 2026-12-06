@@ -6,9 +6,13 @@ only thing standing between a model's memory of a competitor and a strategist
 being planned against it is that check.
 """
 
+from datetime import UTC, datetime
+
 import pytest
 
 from app.ai.base import ResearchTool
+from app.ingestion.documents import RawDocument, SourceType
+from app.ingestion.loaders.website_loader import WebsiteLoader
 from app.knowledge.artifacts import BusinessProfile
 from app.market.claims import Claim, ClaimAxis, ClaimSet
 from app.market.rivals import RivalLead, RivalProfile, RivalScout, review_rationale
@@ -135,6 +139,39 @@ async def test_a_profile_is_read_from_the_competitors_own_pages(
     }
     assert len(profile.proof_shown) == 1
     assert profile.unverified_claims == 0
+
+
+@pytest.mark.asyncio
+async def test_product_comparison_reads_only_the_competing_offer(provider, session, monkeypatch):
+    offer = "https://shop.example/tables/extendable"
+    quote = "The table seats four closed and six extended."
+    calls = []
+
+    async def read_offer(self, url):
+        calls.append(url)
+        return RawDocument(content=quote, source=url, source_type=SourceType.WEBSITE,
+                           fetched_at=datetime.now(UTC))
+
+    class NoCatalog:
+        async def crawl(self, *args, **kwargs):
+            pytest.fail("An exact product comparison must not crawl the rest of the catalog")
+
+    monkeypatch.setattr(WebsiteLoader, "load", read_offer)
+    provider.push("rival_profile", profile_payload(
+        claims=[
+            {"text": quote, "verbatim": quote, "source": offer, "axis": "breadth"},
+            {"text": "Seats eight.", "verbatim": "Seats eight.",
+             "source": "https://shop.example/tables/large", "axis": "breadth"},
+        ],
+        proof_shown=[],
+    ))
+    scout = RivalScout(session, crawler=NoCatalog())
+    profiles = await scout.profile_all(
+        [RivalLead(name="Extendable table", url=offer, public_urls=["https://shop.example/"])],
+        exact_offer=True,
+    )
+    assert calls == [offer]
+    assert [claim.text for claim in profiles[0].claims.claims] == [quote]
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,13 @@ every email this company ever sends.
 
 {{ material }}
 
+{% if product_focus | default('') %}
+Describe the seller's identity normally. In the description of what they sell,
+offer, and audience, focus exclusively on the selected product {{ product_focus }}.
+The name supplied by the user defines the scope and does not prove any feature,
+price, variant, or condition.
+{% endif %}
+
 {% if commercial_evidence | default('') %}
 # Commercial evidence verified in the material
 

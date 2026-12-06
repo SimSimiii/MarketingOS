@@ -128,7 +128,10 @@ export interface Brand {
   unsubscribe_url: string | null;
   created_at: string;
   updated_at: string;
+  product_offer?: ProductOffer | null;
 }
+
+export type ProductOffer = import("./api-schema").ApiSchemas["ProductOfferRead"];
 
 /** One brand as the brand list shows it: the state of its own workspace.
  *
@@ -1509,6 +1512,7 @@ export interface RelevanceDossier {
     excluded_promises: string[];
     unmet_user_requirements: string[];
     audience_decision_question?: string | null;
+    product_page_url?: string | null;
   } | null;
   defining_need_fit?: {
     status: "addressed" | "partial" | "unknown";
@@ -1664,6 +1668,9 @@ export interface MarketJob {
   cost_usd: number;
   campaign_id?: string | null;
   audience?: string;
+  objective?: string;
+  preparation_steps?: import("./api-schema").ApiSchemas["JobStatusRead"]["preparation_steps"];
+  audience_attempt?: number;
 }
 export interface CompilationStatus {
   state: "idle" | "running" | "completed" | "failed";

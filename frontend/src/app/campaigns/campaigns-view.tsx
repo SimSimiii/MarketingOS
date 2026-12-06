@@ -23,7 +23,7 @@ export function CampaignsView() {
   const state = usePageData(async () => {
   const [all, brands] = await Promise.all([
     api.listCampaigns(includeArchived, { limit: pageSize + 1, offset: (page - 1) * pageSize, brandId }),
-    api.listBrands(),
+    api.listCampaignWorkspaces(),
   ]);
   return { all, brands };
   }, [includeArchived, page, brandId]);
@@ -35,6 +35,8 @@ export function CampaignsView() {
   // A campaign belongs to a business, so this list can be read as one
   // business's work rather than as everything the account has ever run.
   const brand = brands.find((item) => item.id === brandId) ?? null;
+  const product = brand?.product_offer;
+  const workspaceName = product?.name ?? brand?.name;
   const campaigns = all.filter((campaign) => !campaign.channel).slice(0, pageSize);
   const pageHref = (target: number) => {
     const query = new URLSearchParams({ page: String(target) });
@@ -42,15 +44,18 @@ export function CampaignsView() {
     if (brandId) query.set("brand", brandId);
     return `/campaigns?${query}`;
   };
-  const brandNames = new Map(brands.map((item) => [item.id, item.name]));
+  const brandNames = new Map(brands.map((item) => [item.id, item.product_offer?.name ?? item.name]));
+  const newCampaign = product
+    ? <Link href={`/brands/${product.id}`} className={buttonVariants({ variant: "outline" })}>Open product workspace</Link>
+    : <NewCampaignDialog autoOpen={search.get("new") === "1"} defaultBrandId={brandId} />;
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow={brand ? `Campaigns · ${brand.name}` : "Email studio"}
-        title={brand ? brand.name : "Campaigns"}
-        documentTitle={brand ? `Campaigns · ${brand.name}` : "Campaigns"}
-        description={brand ? "Everything this business has asked for, written from its own knowledge base." : "From the first brief to the final email. Manage your work here."}
-        backTo={brand ? { href: `/brands/${brand.id}`, label: brand.name } : undefined}
+        eyebrow={workspaceName ? `Campaigns · ${workspaceName}` : "Email studio"}
+        title={workspaceName ?? "Campaigns"}
+        documentTitle={workspaceName ? `Campaigns · ${workspaceName}` : "Campaigns"}
+        description={product ? "Acquisition emails for this product." : brand ? "Everything this business has asked for, written from its own knowledge base." : "From the first brief to the final email. Manage your work here."}
+        backTo={brand ? { href: `/brands/${brand.id}`, label: workspaceName ?? brand.name } : undefined}
         actions={<>
           {brand && (
             <Link
@@ -72,10 +77,7 @@ export function CampaignsView() {
             <Archive className="size-3.5" aria-hidden="true" />
             {includeArchived ? "Hide archived" : "Show archived"}
           </Link>
-          <NewCampaignDialog
-            autoOpen={search.get("new") === "1"}
-            defaultBrandId={brandId}
-          />
+          {newCampaign}
         </>}
       />
 
@@ -93,7 +95,7 @@ export function CampaignsView() {
               that make people buy”. You get finished copy, reviewed for conversion before you
               see it.
             </>}
-            action={<NewCampaignDialog />}
+            action={product ? newCampaign : <NewCampaignDialog />}
           />
         }
       />

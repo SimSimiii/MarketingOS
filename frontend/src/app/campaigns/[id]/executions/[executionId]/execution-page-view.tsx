@@ -35,6 +35,7 @@ export function ExecutionResultView() {
       campaignId={id}
       brandId={campaign?.brand_id ?? null}
       campaignName={campaign?.name ?? null}
+      campaign={campaign}
       initialStatus={result.status}
       initialAssets={result.assets}
       initialResult={result.result}

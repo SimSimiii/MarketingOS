@@ -9,6 +9,12 @@ extraction, not analysis: everything you report has to be on the pages below.
 
 {{ discovery_reason }}
 
+{% if exact_offer | default(false) %}
+This is a specific competing offer. Extract only terms and features assigned to the named
+product and its documented variant or edition. Skip claims about products merely linked or
+compared on that page. Unstated terms are unknown.
+{% endif %}
+
 ## Our product's source-backed facts
 
 {{ our_context }}

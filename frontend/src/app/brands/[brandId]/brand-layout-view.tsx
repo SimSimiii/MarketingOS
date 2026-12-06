@@ -51,25 +51,25 @@ export function BrandLayoutView({ children }: { children: React.ReactNode }) {
     <PageData state={state}>
       {({ brand, brands, documents, base, market }) => (
     <div className="brand-workspace min-w-0 space-y-6">
-      <DocumentTitle title={brand.name} />
+      <DocumentTitle title={brand.product_offer?.name ?? brand.name} />
       <header className="studio-hero rise overflow-hidden rounded-3xl p-5 sm:p-7">
         <div aria-hidden="true" className="bg-grid pointer-events-none absolute inset-0 -z-10" />
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <Link
-            href="/brands"
+            href={brand.product_offer ? `/brands/${brand.product_offer.parent_brand_id}` : "/brands"}
             className="group/back inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] py-1 pr-3 pl-2 text-xs font-medium text-muted-foreground transition-colors hover:border-white/15 hover:text-foreground"
           >
             <ArrowLeft className="size-3.5 transition-transform group-hover/back:-translate-x-0.5" aria-hidden="true" />
-            All brands
+            {brand.product_offer ? `Back to ${brand.name}` : "All brands"}
           </Link>
-          <BrandSwitcher brand={brand} brands={brands} />
+          {!brand.product_offer && <BrandSwitcher brand={brand} brands={brands} />}
         </div>
         <div className="flex flex-wrap items-end justify-between gap-5">
           <div className="flex min-w-0 items-center gap-5">
             <BrandMonogram name={brand.name} size="lg" />
             <div className="min-w-0">
-              <p className="mb-1.5 text-[0.6875rem] font-medium uppercase tracking-[0.2em] text-violet-300/90">Brand workspace</p>
-              <h1 className="font-display text-[2.125rem] leading-[1.05] break-words text-gradient sm:text-[2.625rem]">{brand.name}</h1>
+              <p className="mb-1.5 text-[0.6875rem] font-medium uppercase tracking-[0.2em] text-violet-300/90">{brand.product_offer ? `Product · ${brand.name}` : "Brand workspace"}</p>
+              <h1 className="font-display text-[2.125rem] leading-[1.05] break-words text-gradient sm:text-[2.625rem]">{brand.product_offer?.name ?? brand.name}</h1>
               {brand.website_url ? (
                 <a
                   href={brand.website_url}
@@ -93,6 +93,7 @@ export function BrandLayoutView({ children }: { children: React.ReactNode }) {
 
       <BrandNav
         brandId={brand.id}
+        product={Boolean(brand.product_offer)}
         counts={{
           sources: documents.length,
           facts: base?.total ?? null,

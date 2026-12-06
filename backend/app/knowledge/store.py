@@ -22,6 +22,7 @@ from app.knowledge.ledger import EvidenceKind, preserve_billing_uncertainty
 from app.models.campaign import Campaign
 from app.models.knowledge_artifacts import KnowledgeArtifactSet
 from app.models.knowledge_document import KnowledgeDocument
+from app.models.product_offer import ProductOffer
 from app.repositories.knowledge_artifact_repository import KnowledgeArtifactRepository
 from app.repositories.knowledge_repository import KnowledgeDocumentRepository
 
@@ -164,12 +165,18 @@ class ArtifactStore:
 
     def source_documents(self, scope: ArtifactScope) -> list[KnowledgeDocument]:
         if scope.brand_id is not None:
-            return current_documents(self._documents.list_for_brand(scope.brand_id))
+            documents = self._documents.list_for_brand(scope.brand_id)
+            if product := self._session.get(ProductOffer, scope.brand_id):
+                documents = [document for document in documents if document.source_url == product.url]
+            return current_documents(documents)
         assert scope.campaign_id is not None
         return current_documents(self._documents.list_for_campaign(scope.campaign_id))
 
     def corpus_for(self, scope: ArtifactScope) -> SourceCorpus:
-        return build_corpus(self.source_documents(scope))
+        corpus = build_corpus(self.source_documents(scope))
+        if scope.brand_id is not None and (product := self._session.get(ProductOffer, scope.brand_id)):
+            corpus.product_focus = product.name
+        return corpus
 
     def load(self, scope: ArtifactScope) -> StoredArtifacts | None:
         row = (

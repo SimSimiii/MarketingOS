@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator
 
 from app.marketing.gates import GateIssue
 from app.marketing.grounding import GroundingDecision
@@ -31,6 +31,29 @@ class DraftReviewJobRead(BaseModel):
 class BrandCreateRequest(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     website_url: str | None = None
+
+
+class ProductOfferCreate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+    url: HttpUrl
+
+    @field_validator("url")
+    @classmethod
+    def public_page(cls, url: HttpUrl) -> HttpUrl:
+        if url.username or url.password:
+            raise ValueError("Use a public offer URL without credentials.")
+        if len(str(url)) > 2048:
+            raise ValueError("Use an offer URL of at most 2048 characters.")
+        return url
+
+
+class ProductOfferRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    parent_brand_id: UUID
+    name: str
+    url: str
 
 
 class BrandStyleUpdate(BaseModel):
@@ -71,6 +94,7 @@ class BrandRead(BaseModel):
     unsubscribe_url: str | None = None
     created_at: UtcDatetime
     updated_at: UtcDatetime
+    product_offer: ProductOfferRead | None = None
 
 
 class BrandOverviewRead(BrandRead):

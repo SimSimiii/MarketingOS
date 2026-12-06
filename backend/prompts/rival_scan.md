@@ -12,6 +12,14 @@ Already known to us: {{ known }}
 
 # What to find
 
+{% if product_focus | default('') %}
+The buyer is evaluating the exact offer {{ product_focus }}. Find alternative products or editions
+that a buyer with the same task and constraints could realistically choose. For every concrete
+alternative, provide its actual product name and the exact official offer page as `url`, even when
+that means a deep link. Compare relevant size, use, price bracket, and availability only when
+the sources support them. Fallback URLs must refer to the same alternative, never a catalog or
+a sibling product. Concrete products go before generic workarounds in the list.
+{% endif %}
 Up to {{ limit }} companies or options this company's buyer is actually deciding between.
 
 **"Actually" is the whole job.** A market-research list of everyone in a category is not what
@@ -34,7 +42,7 @@ review sites for this category, threads where somebody asks what to use.
 # What each entry must have
 
 - **name** - the company or option, as it is written on their own site.
-- **url** - the real homepage you found. Not a guess, not a review-site listing, not a
+- **url** - the real {% if product_focus | default('') %}official product page{% else %}homepage{% endif %} you found. Not a guess, not a review-site listing, not a
   search-result URL. If you could not find a real one, leave it empty rather than
   constructing something plausible; an entry with no URL is still useful and a wrong URL
   sends us to read somebody else's pages and attribute them to this company.

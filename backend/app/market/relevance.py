@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -53,6 +54,10 @@ INTERPRETATION_VERSION = 32
 # Older failed recovery receipts did not inspect captured source excerpts.
 # Recheck them once; later editorial changes need not repurchase that search.
 RECOVERY_SOURCE_CONTEXT_VERSION = 26
+PRODUCT_PAGE_NOTE = (
+    "This email invites readers to view the product page. It does not quote a price, promotion or availability."
+)
+_PRODUCT_PAGE_EXCLUSION = "Any price, promotion, availability, delivery promise or promise of immediate purchase."
 
 
 class RelevanceBand(StrEnum):
@@ -130,6 +135,29 @@ class FirstEmailScope(BaseModel):
     unmet_user_requirements: list[str] = Field(default_factory=list)
     # None identifies an older saved scope that has not assessed this question.
     audience_decision_question: str | None = Field(default=None, max_length=500)
+    # None marks a saved scope from before this form of next step was assessed.
+    product_page_url: str | None = Field(default=None, max_length=2048)
+
+
+def _verified_product_page(scope: FirstEmailScope, ledger: EvidenceLedger) -> bool:
+    if not scope.product_page_url:
+        return False
+    try:
+        url = urlsplit(scope.product_page_url)
+    except ValueError:
+        return False
+    return (
+        url.scheme in {"http", "https"} and bool(url.hostname)
+        and url.username is None and url.password is None and not url.fragment
+        and bool(re.search(r"/products?/[^/]+/?$", url.path))
+        and any(
+            entry.id in scope.evidence_ids and entry.source == scope.product_page_url
+            and context_of(entry).source_kind in {"official_documentation", "vendor_statement"}
+            and context_of(entry).claim_scope in {"offer", "capability"}
+            and context_of(entry).verification == "quote_verified_in_material"
+            for entry in ledger.entries
+        )
+    )
 
 
 class RelevanceProposal(BaseModel):
@@ -521,7 +549,9 @@ class RelevanceAnalyst:
                 schema=FirstEmailScope,
                 tools=[],
             )
-            if not set(reviewed.evidence_ids) <= {item["id"] for item in offered}:
+            if (not set(reviewed.evidence_ids) <= {item["id"] for item in offered}
+                    or (scope.product_page_url and reviewed.status == "addressed"
+                        and reviewed.product_page_url != scope.product_page_url)):
                 reviewed = FirstEmailScope(status="unknown")
             reviewed.excluded_promises = list(dict.fromkeys(
                 [*scope.excluded_promises, *reviewed.excluded_promises]
@@ -943,6 +973,7 @@ def normalize_dossier(
             dossier.first_email_scope = (scope or FirstEmailScope()).model_copy(update={
                 "request": draft_request, "status": "unknown",
                 "audience_decision_question": (scope.audience_decision_question or "").strip() if scope else "",
+                "product_page_url": "",
             })
         if (draft_request and scope and scope.status == "addressed" and scope.workflow.strip()
                 and not scope.unmet_user_requirements and not (scope.audience_decision_question or "").strip()):
@@ -950,7 +981,9 @@ def normalize_dossier(
             refs = set(scope.evidence_ids)
             mechanism = any(entry.id in refs and entry.kind in {EvidenceKind.FEATURE, EvidenceKind.INTEGRATION}
                             for entry in ledger.entries)
-            if refs and refs <= allowed and mechanism:
+            if refs and refs <= allowed and mechanism and (
+                not scope.product_page_url or _verified_product_page(scope, ledger)
+            ):
                 trial = dossier.model_copy(update={"defining_need_fit": DefiningNeedFit(
                     status="addressed", evidence_ids=scope.evidence_ids,
                     supported_core_workflow=scope.workflow,
@@ -960,6 +993,11 @@ def normalize_dossier(
                 if scoped.readiness in {CampaignReadiness.GO, CampaignReadiness.GO_NARROW}:
                     dossier.first_email_scope = scope.model_copy(update={
                         "request": draft_request, "audience_decision_question": "",
+                        "product_page_url": scope.product_page_url or "",
+                        "excluded_promises": list(dict.fromkeys([
+                            *scope.excluded_promises,
+                            *([_PRODUCT_PAGE_EXCLUSION] if scope.product_page_url else []),
+                        ])),
                     })
                     captured = {entry.id for entry in dossier.evidence}
                     dossier.evidence.extend(DossierEvidence.of(entry) for entry in ledger.entries
@@ -988,7 +1026,10 @@ def recommendation_for_request(dossier: RelevanceDossier, request: str) -> Campa
             "reasons": [scope.audience_decision_question],
             "recommended_next_action": "Verify the product fact that would make this email relevant to the audience.",
         })
-    if (recommendation is None or recommendation.readiness is not CampaignReadiness.DISCOVERY_ONLY
+    if (recommendation is None
+            or recommendation.readiness is CampaignReadiness.NO_GO
+            or (recommendation.readiness is not CampaignReadiness.DISCOVERY_ONLY
+                and (scope is None or not scope.product_page_url))
             or scope is None or scope.status != "addressed" or scope.unmet_user_requirements
             or scope.audience_decision_question
             or not scope.request or scope.request != request or not scope.workflow.strip()
@@ -999,7 +1040,8 @@ def recommendation_for_request(dossier: RelevanceDossier, request: str) -> Campa
         "readiness": CampaignReadiness.GO_NARROW,
         "eligible_subsegment": scope.workflow,
         "reasons": ["Verified product facts support this first-email scope: " + scope.workflow],
-        "recommended_next_action": "Draft this documented use. Treat recipient circumstances as unconfirmed.",
+        "recommended_next_action": (PRODUCT_PAGE_NOTE if scope.product_page_url else
+                                    "Draft this documented use. Treat recipient circumstances as unconfirmed."),
         "override_risk": "This draft does not establish the broader audience hypothesis or qualify any recipient.",
     })
 

@@ -71,6 +71,7 @@ from app.models.enums import AssetType, ExecutionStatus, LogLevel
 from app.models.generated_asset import GeneratedAsset
 from app.models.knowledge_document import KnowledgeDocument
 from app.models.market import ProspectRow
+from app.models.product_offer import ProductOffer
 from app.orchestration.event_emitter import ExecutionEventEmitter
 from app.orchestration.live_broker import broker
 from app.repositories.agent_execution_repository import AgentExecutionRepository
@@ -1103,6 +1104,8 @@ class CampaignOrchestrator:
         tier = campaign_tier(campaign, has_brand=brand is not None)
         if brand is None:
             return tier, BrandStyle(cta_url=campaign.cta_url or "")
+        if product := self._session.get(ProductOffer, brand.id):
+            brand = BrandRepository(self._session).get(product.parent_brand_id) or brand
         return tier, BrandStyle(
             name=brand.name,
             logo_url=brand.logo_url or "",

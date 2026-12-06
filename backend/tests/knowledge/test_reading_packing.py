@@ -43,3 +43,27 @@ def test_one_long_source_cannot_buy_most_of_a_compile_but_a_lone_document_is_rea
 
     alone = _readings(SourceCorpus.from_documents([changelog]), 14_000, 240_000)
     assert alone.unread == 0
+
+
+def test_compact_retail_reads_each_product_heading_before_repeating_offers():
+    site = "https://example.com"
+    products = {
+        "pouch": ("Tech Pouch", "The removable pouch holds a charging cable."),
+        "tote": ("Daily Tote", "Dedicated padded compartment for a laptop."),
+        "key-holder": ("Key Holder", "Carry 3–9 standard keys in a silent stack."),
+    }
+    documents = [Document(id="home", title="Home", source=f"{site}/", content="Organize daily gear.")]
+    for slug, (title, mechanism) in products.items():
+        content = ("Cart navigation and unrelated promotions.\n\n" * 550
+                   + f"# {title}\n\n{mechanism}\n\n" + "More product details.\n\n" * 700)
+        documents.append(Document(id=slug, title=title, source=f"{site}/products/{slug}", content=content))
+    plan = _readings(SourceCorpus.from_documents(documents), 14_000, 28_000, balanced=True)
+    assert len(plan.batches) == 2
+    assert all(sum(len(item.text) for item in batch) <= 14_000 for batch in plan.batches)
+    selected = [item for batch in plan.batches for item in batch]
+    for slug, (title, mechanism) in products.items():
+        assert any(item.document.id == slug and item.text.startswith(f"# {title}") and mechanism in item.text
+                   for item in selected)
+    assert all(item.text in item.document.content for item in selected)
+    assert not any("Cart navigation" in item.text for item in selected)
+    assert plan.unread == sum(len(doc.content) for doc in documents) - sum(len(item.text) for item in selected)

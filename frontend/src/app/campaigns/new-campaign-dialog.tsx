@@ -32,6 +32,7 @@ import type {
   AudienceRead,
   Brand,
   BrandKnowledge,
+  CampaignGenerationAdvice,
   EmailTier,
   MappedSegment,
   PolicyPreset,
@@ -170,6 +171,10 @@ export interface NewCampaignDialogPrefill {
   productDescription?: string | null;
   productUrl?: string | null;
   targetMarket?: string | null;
+  audienceSegment?: string | null;
+  ctaUrl?: string | null;
+  acquisitionRequest?: string | null;
+  sourceCampaignId?: string;
   goals?: string | null;
   intent?: CampaignIntent | null;
   senderName?: string | null;
@@ -190,12 +195,14 @@ interface NewCampaignDialogProps {
   /** The brand the page the dialog opened from is about, if any. Chosen for
    * the reader unless they already chose something else. */
   defaultBrandId?: string;
+  acquisitionOnly?: boolean;
 }
 
-export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }: NewCampaignDialogProps = {}) {
+export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId, acquisitionOnly }: NewCampaignDialogProps = {}) {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const [sourceAdvice, setSourceAdvice] = useState<CampaignGenerationAdvice | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [name, setName] = useState("");
   const [customBrief, setCustomBrief] = useState("");
@@ -267,6 +274,16 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   //: is for - see handleBrandChange.
   const [forceRecompile, setForceRecompile] = useState(true);
   const knowledgeRequestId = useRef(0);
+  const sourceCampaignId = prefill?.sourceCampaignId;
+
+  useEffect(() => {
+    if (!open || !sourceCampaignId) return;
+    let active = true;
+    api.getCampaignGenerationAdvice(sourceCampaignId)
+      .then((advice) => { if (active) setSourceAdvice(advice); })
+      .catch(() => { if (active) setSourceAdvice(null); });
+    return () => { active = false; };
+  }, [open, sourceCampaignId]);
 
   const opened = useRef(false);
   useEffect(() => {
@@ -281,8 +298,8 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    api
-      .listBrands()
+    const listWorkspaces = acquisitionOnly ? api.listCampaignWorkspaces : api.listBrands;
+    listWorkspaces()
       .then((result) => {
         if (cancelled) return;
         setBrands(result);
@@ -304,7 +321,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
         }
       });
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, acquisitionOnly]);
 
   //: What the brand fetch may choose on the reader's behalf, kept current
   //: without making the fetch depend on props that change every render.
@@ -315,6 +332,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
+    setSourceAdvice(null);
     if (nextOpen && prefill) {
       handleBrandChange(prefill.brandId);
       setProductDescription(prefill.productDescription ?? "");
@@ -322,7 +340,8 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
       setTargetMarket(prefill.targetMarket ?? "");
       // A prefilled description is the answer to the same question, so the
       // control opens on it rather than on the default with a hidden value.
-      if (prefill.targetMarket) setAudienceSegment(CUSTOM_AUDIENCE);
+      setAudienceSegment(prefill.audienceSegment ?? (prefill.targetMarket ? CUSTOM_AUDIENCE : NO_SEGMENT));
+      setCtaUrl(prefill.ctaUrl ?? "");
       setGoals(prefill.goals ?? "");
       setCampaignIntent(prefill.intent ?? null);
       setAffiliateOffer(prefill.intent?.affiliate_purchase ?? false);
@@ -362,6 +381,9 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
       setForceRecompile(true);
       return;
     }
+    // Let the server check the saved fingerprint even if the form is submitted
+    // before the knowledge summary arrives.
+    setForceRecompile(false);
     api
       .listKnowledgeDocuments({ brandId: value })
       .then((docs) => {
@@ -395,16 +417,10 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
       .then((knowledge) => {
         if (knowledgeRequestId.current !== requestId) return;
         setBrandKnowledge(knowledge);
-        // Already compiled - reuse it by default, which is the whole point
-        // of attaching a brand instead of paying to recompile every run.
-        setForceRecompile(false);
       })
       .catch((error) => {
         if (knowledgeRequestId.current !== requestId) return;
         setBrandKnowledge(null);
-        // Missing compilation and a failed read both defer to fingerprint
-        // checks in the pipeline; neither authorizes a forced paid rebuild.
-        setForceRecompile(false);
         if (!(error instanceof ApiError && error.status === 404)) {
           toast.error("Could not check prepared knowledge. Reuse remains the default.");
         }
@@ -497,8 +513,10 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
       }
 
       const campaign = await api.createCampaign({
-        name: name.trim() || `${brands.find((brand) => brand.id === brandId)?.name || newBrandName.trim() || "New customer"} acquisition`,
-        request: buildRequest(type, tone, emailCount, customBrief, acquisitionLanguage),
+        name: name.trim() || `${selectedBrand?.product_offer?.name || selectedBrand?.name || newBrandName.trim() || "New customer"} acquisition`,
+        request: guided && reuseAcquisitionRequest && prefill?.acquisitionRequest
+          ? prefill.acquisitionRequest
+          : buildRequest(type, tone, emailCount, customBrief, acquisitionLanguage),
         product_description: productDescription.trim(),
         product_url: productUrl || null,
         // One question, one answer: whichever half of the control was used
@@ -515,7 +533,8 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
           objective_source: "user",
           reader_relationship: campaignIntent?.reader_relationship ?? (guided ? "prospect" : "unknown"),
           relationship_source: campaignIntent?.relationship_source ?? "user",
-          desired_action: affiliate ? "Buy the merchant offer through the affiliate link" : goals.trim(),
+          desired_action: affiliate ? "Buy the merchant offer through the affiliate link"
+            : goals.trim() || (guided && reuseAcquisitionRequest ? campaignIntent?.desired_action ?? "" : ""),
         },
         steering: angle ? {
           items: [{ id: angle.id, choice: "include" }],
@@ -594,6 +613,20 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   }
 
   const usingExistingBrand = brandChoice !== NO_BRAND && brandChoice !== NEW_BRAND;
+  const selectedBrand = brands.find((brand) => brand.id === brandChoice);
+  const fixedProduct = selectedBrand?.product_offer;
+  const reuseAcquisitionRequest = Boolean(prefill?.acquisitionRequest && !customBrief.trim()
+    && !acquisitionLanguage.trim() && tone === "professional" && brandChoice === prefill.brandId
+    && productDescription.trim() === (prefill.productDescription ?? "").trim()
+    && productUrl.trim() === (prefill.productUrl ?? "").trim()
+    && ctaUrl.trim() === (prefill.ctaUrl ?? "").trim()
+    && goals.trim() === (prefill.goals ?? "").trim()
+    && affiliateOffer === Boolean(prefill.intent?.affiliate_purchase)
+    && (prefill.audienceSegment ? audienceSegment === prefill.audienceSegment
+      : prefill.targetMarket ? audienceSegment === CUSTOM_AUDIENCE && targetMarket === prefill.targetMarket
+        : audienceSegment === NO_SEGMENT));
+  const alreadyKnownSource = usingExistingBrand && productUrl.trim() !== ""
+    && existingSources.some((source) => sameSource(source, productUrl));
   const selectedProspects = (audienceData?.prospects ?? []).filter(
     (prospect) => prospect.segment === audienceSegment && prospect.status !== "dismissed",
   );
@@ -603,17 +636,27 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   const selectedRelevance = audienceData?.relevance.find(
     (item) => audienceKey(item.audience_name) === audienceKey(audienceSegment),
   );
-  const recommendation = selectedRelevance?.dossier?.recommendation ?? null;
-  const currentDossier = !productUrl.trim() && !forceRecompile && selectedRelevance?.status === "current"
+  const recommendation = (reuseAcquisitionRequest && sourceAdvice?.campaign_id === sourceCampaignId
+    && sourceAdvice?.dossier_status === "current" && !sourceAdvice.override_required
+    ? sourceAdvice.recommendation : null) ?? selectedRelevance?.dossier?.recommendation ?? null;
+  const savedScope = selectedRelevance?.dossier?.first_email_scope;
+  const matchingScope = reuseAcquisitionRequest && savedScope?.status === "addressed"
+    && savedScope.request === prefill?.acquisitionRequest
+    && (!savedScope.product_page_url || !ctaUrl.trim() || savedScope.product_page_url === ctaUrl.trim())
+    ? savedScope : null;
+  const currentDossier = (!productUrl.trim() || alreadyKnownSource) && !forceRecompile && selectedRelevance?.status === "current"
     && (recommendation?.readiness === "GO" || recommendation?.readiness === "GO_NARROW")
     ? selectedRelevance.dossier
     : null;
-  const approvedIds = new Set(currentDossier?.recommendation?.allowed_evidence_ids ?? []);
+  const approvedIds = new Set(recommendation?.allowed_evidence_ids ?? []);
+  const scopedIds = new Set(recommendation?.readiness === "GO_NARROW" ? matchingScope?.evidence_ids : []);
+  const excludedIds = new Set(recommendation?.forbidden_evidence_ids ?? []);
   const angleOptions = currentDossier?.ranked_relevance
-    .filter((item) => item.band === "LEAD" && approvedIds.has(item.evidence_id))
+    .filter((item) => (scopedIds.size ? scopedIds.has(item.evidence_id) : item.band === "LEAD")
+      && approvedIds.has(item.evidence_id) && !excludedIds.has(item.evidence_id))
     .flatMap((item) => {
       const fact = currentDossier.evidence.find((entry) => entry.id === item.evidence_id);
-      return fact ? [{ id: `evidence:${fact.id}`, label: fact.claim, detail: item.why }] : [];
+      return fact ? [{ id: `evidence:${fact.id}`, label: fact.claim, detail: item.why, source: fact.source }] : [];
     })
     .slice(0, 3) ?? [];
   const selectedAngle = angleOptions.find((option) => option.id === angleId);
@@ -637,15 +680,6 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
   );
   const requiresOverride =
     audienceNeedsOverride || companyNeedsOverride || companyUnqualified || narrowCompanyOutside;
-  //: The brand has already read this page. Crawling it again would cost a
-  //: fetch per page to arrive at the same text, and the compiled knowledge it
-  //: produced is exactly what "reuse what's already compiled" promises to
-  //: keep.
-  const alreadyKnownSource =
-    usingExistingBrand &&
-    productUrl.trim() !== "" &&
-    existingSources.some((source) => sameSource(source, productUrl));
-
   const showProspectPicker = mappedAudienceSelected && selectedProspects.length > 0;
 
   return (
@@ -660,15 +694,17 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
             <span className="h-px w-6 bg-gradient-to-r from-violet-400/80 to-transparent" aria-hidden="true" />
             Email studio
           </p>
-          <DialogTitle className="font-display text-[2rem] leading-tight font-normal">New campaign</DialogTitle>
+          <DialogTitle className="font-display text-[2rem] leading-tight font-normal">
+            {acquisitionOnly ? "Prepare another acquisition email" : "New campaign"}
+          </DialogTitle>
           <DialogDescription>
-            Name it, point it at what it should read, and say who it is for. Everything else
-            already has a default.
+            {acquisitionOnly ? "Keep the saved brand context and choose who to reach or which supporting point to emphasize. Review the new brief before generating."
+              : "Name it, point it at what it should read, and say who it is for. Everything else already has a default."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-8 overflow-y-auto px-6 py-6">
-          <FormSection title="Campaign">
+          {!acquisitionOnly && <FormSection title="Campaign">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="name">Campaign name <span className="text-muted-foreground">(optional for acquisition)</span></Label>
@@ -726,13 +762,13 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                 </p>
               </div>
             </div>
-          </FormSection>
+          </FormSection>}
 
           <FormSection title="Acquisition">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="acquisition-offer">What are you selling?</Label>
-                <select id="acquisition-offer" className="w-full rounded-md border bg-background p-2 text-sm"
+                <select id="acquisition-offer" disabled={Boolean(fixedProduct)} className="w-full rounded-md border bg-background p-2 text-sm"
                   value={affiliateOffer ? "affiliate" : "own"} onChange={(event) => setAffiliateOffer(event.target.value === "affiliate")}>
                   <option value="own">My own product or service</option>
                   <option value="affiliate">An affiliate offer</option>
@@ -740,17 +776,17 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
               </div>
               <div className="space-y-2">
                 <Label htmlFor="cta-url">{affiliateOffer ? "Affiliate link" : "Purchase, signup or demo link"}</Label>
-                <Input id="cta-url" type="url" value={ctaUrl} onChange={(e) => setCtaUrl(e.target.value)}
+                <Input id="cta-url" type="url" readOnly={Boolean(fixedProduct)} value={ctaUrl} onChange={(e) => setCtaUrl(e.target.value)}
                   placeholder={affiliateOffer ? "https://merchant.example/offer?ref=you" : "https://your-brand.example/signup"} />
-                <p className="text-xs text-muted-foreground">{affiliateOffer
+                <p className="text-xs text-muted-foreground">{fixedProduct ? "This campaign links to the saved product page." : affiliateOffer
                   ? "You can save a draft without a link and add it before sending."
                   : "Optional. Leave blank to use a documented destination for your offer."}</p>
               </div>
-              <div className="space-y-2">
+              {!acquisitionOnly && <div className="space-y-2">
                 <Label htmlFor="acquisition-language">Email language</Label>
                 <Input id="acquisition-language" value={acquisitionLanguage} maxLength={60}
                   onChange={(event) => setAcquisitionLanguage(event.target.value)} placeholder="English" />
-              </div>
+              </div>}
             </div>
           </FormSection>
 
@@ -896,10 +932,10 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                   )}
                 </div>
               )}
-              {currentDossier?.orientation && (
+              {currentDossier && (matchingScope?.workflow || currentDossier.orientation) && (
                 <div className="space-y-2 sm:col-span-2">
                   <p className="text-sm font-medium">Recommended buying argument</p>
-                  <p className="text-sm text-muted-foreground">{currentDossier.orientation}</p>
+                  <p className="text-sm text-muted-foreground">{matchingScope?.workflow || currentDossier.orientation}</p>
                   {angleOptions.length > 0 && (
                     <>
                       <Label htmlFor="acquisition-angle">Emphasize a supporting point (optional)</Label>
@@ -913,6 +949,10 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                       {selectedAngle?.detail && (
                         <p className="text-xs text-muted-foreground">{selectedAngle.detail}</p>
                       )}
+                      {selectedAngle && /^https?:\/\//i.test(selectedAngle.source) && (
+                        <a className="text-xs text-violet-300 underline underline-offset-2"
+                          href={selectedAngle.source} target="_blank" rel="noreferrer">Open source</a>
+                      )}
                     </>
                   )}
                 </div>
@@ -925,6 +965,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
               run without the first two fields. */}
 
 
+          <CampaignSettings collapsed={Boolean(acquisitionOnly)}>
           <FormSection title="What it reads">
             <div className="grid gap-4 sm:grid-cols-2">
               {usingExistingBrand && (
@@ -964,6 +1005,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
                 </Label>
                 <Input
                   id="product_url"
+                  readOnly={Boolean(fixedProduct)}
                   type="url"
                   placeholder="https://yourproduct.com"
                   value={productUrl}
@@ -1154,6 +1196,7 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
 
             </div>
           </FormSection>
+          </CampaignSettings>
         </div>
 
         <DialogFooter className="mx-0 mb-0 flex-col items-stretch gap-3 px-6 py-4 sm:flex-col sm:items-stretch">
@@ -1171,24 +1214,34 @@ export function NewCampaignDialog({ trigger, prefill, autoOpen, defaultBrandId }
               Manage sources in a new tab
             </Button>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className={acquisitionOnly ? "grid gap-2" : "grid grid-cols-1 gap-2 sm:grid-cols-2"}>
             <Button type="button" size="lg"
               className="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-xs sm:px-3 sm:py-3 sm:text-sm"
               disabled={submitting} onClick={() => handleGenerate("acquisition")}>
               <span className="font-semibold">Create an acquisition email</span>
               <span className="text-[11px] font-normal opacity-80 sm:text-xs">1 email to win customers for your offer or a partner offer</span>
             </Button>
-            <Button type="button" size="lg" variant="outline"
+            {!acquisitionOnly && <Button type="button" size="lg" variant="outline"
               className="h-auto min-w-0 flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-xs sm:px-3 sm:py-3 sm:text-sm"
               disabled={submitting} onClick={() => handleGenerate("custom_email")}>
               <span className="font-semibold">Custom emails</span>
               <span className="text-[11px] font-normal opacity-80 sm:text-xs">{emailCount} email{emailCount === 1 ? "" : "s"} · your brief</span>
-            </Button>
+            </Button>}
 
           </div>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function CampaignSettings({ collapsed, children }: { collapsed: boolean; children: React.ReactNode }) {
+  if (!collapsed) return children;
+  return (
+    <details className="rounded-md border p-4">
+      <summary className="cursor-pointer font-medium">Sources, sender and run settings</summary>
+      <div className="mt-4 space-y-8">{children}</div>
+    </details>
   );
 }
 

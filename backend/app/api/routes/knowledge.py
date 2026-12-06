@@ -4,6 +4,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, sta
 
 from app.api.deps import KnowledgeServiceDep, PrincipalDep, SessionDep
 from app.ingestion.exceptions import IngestionError
+from app.models.product_offer import ProductOffer
 from app.repositories.brand_repository import BrandRepository
 from app.repositories.campaign_repository import CampaignRepository
 from app.schemas.knowledge import (
@@ -99,6 +100,10 @@ async def add_source(
 ) -> list[KnowledgeDocumentRead]:
     """Add product knowledge from a web page or pasted text."""
     _guard_scope(session, principal, data.brand_id, data.campaign_id)
+    if data.brand_id and (product := session.get(ProductOffer, data.brand_id)):
+        if data.url != product.url:
+            raise HTTPException(422, "This workspace uses only its saved product page.")
+        data.crawl = False
     try:
         documents = await service.ingest_source(
             source=data.url or data.content or "",
@@ -138,6 +143,8 @@ async def upload_file(
     knowledge is kept, never the binary.
     """
     _guard_scope(session, principal, brand_id, campaign_id)
+    if brand_id and session.get(ProductOffer, brand_id):
+        raise HTTPException(422, "This workspace uses only its saved product page.")
     data = await _read_within_limit(file)
     try:
         documents = await service.ingest_upload(

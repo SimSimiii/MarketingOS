@@ -56,6 +56,20 @@ def test_compact_reading_preserves_home_and_pricing_before_long_testimonial_page
     assert plan.unread > 0
 
 
+def test_compact_reading_keeps_the_starter_kit_ahead_of_refills():
+    from app.knowledge.compiler import _readings
+
+    site = "https://example.com"
+    documents = [Document(id="home", title="Home", source=f"{site}/", content=PAGE)]
+    documents.extend(Document(id=str(i), title="Refill", source=f"{site}/products/refill-{i}",
+                              content="Refill details.\n\n" * 1000) for i in range(9))
+    documents.append(Document(id="kit", title="Starter Kit", source=f"{site}/products/analog-starter-kit",
+                              content="# Starter Kit\n\nChoose the card and holder together.\n"))
+    plan = _readings(SourceCorpus.from_documents(documents), 14_000, 28_000, balanced=True)
+    assert len(plan.batches) <= 2
+    assert any(reading.document.id == "kit" for batch in plan.batches for reading in batch)
+
+
 def profile_answer() -> str:
     return json.dumps(
         {

@@ -46,6 +46,7 @@ from app.models.market import (
     Rival,
     UserAudienceRow,
 )
+from app.models.product_offer import ProductOffer
 from app.models.user import User, UserSession
 from app.models.user_settings import UserSettings
 
@@ -77,6 +78,7 @@ __all__ = [
     "LogLevel",
     "MarketScan",
     "ProductCapabilityProfileRow",
+    "ProductOffer",
     "ProofCandidateRow",
     "ProspectRow",
     "RadarEventRow",

@@ -28,7 +28,7 @@ import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import Engine
@@ -112,6 +112,7 @@ from app.models.market import (
     ProspectRow,
     Rival,
 )
+from app.models.product_offer import ProductOffer
 from app.repositories.knowledge_artifact_repository import KnowledgeArtifactRepository
 from app.runtime.events import EventBus
 from app.runtime.exceptions import CapabilityUnavailableError, ModelRuntimeError
@@ -170,6 +171,11 @@ class JobStatus:
     cost_usd: float = 0.0
     campaign_id: UUID | None = None
     audience: str = ""
+    objective: str = ""
+    preparation_steps: dict[str, Literal["running", "ready", "reused", "needs_input"]] = field(
+        default_factory=dict,
+    )
+    audience_attempt: int = 0
 
     def say(self, message: str) -> None:
         self.message = message
@@ -615,6 +621,7 @@ class MarketService:
     @admitted_job
     def launch_first_campaign(
         self, brand: Brand, provider: AIProvider, engine: Engine, objective: str,
+        offer_page_url: str | None = None,
     ) -> JobStatus:
         from app.services.first_campaign import prepare_first_campaign
         from app.services.knowledge_compilation import job_for as compilation_for
@@ -623,10 +630,11 @@ class MarketService:
         compiling = compilation_for(brand.id)
         if compiling and compiling.state == "running":
             raise MarketError("Wait for the current knowledge compilation to finish.")
-        status = JobStatus(kind="first_campaign", brand_id=brand.id, brand_name=brand.name)
+        status = JobStatus(kind="first_campaign", brand_id=brand.id, brand_name=brand.name,
+                           objective=objective)
         status.say("Preparing your first campaign")
         _jobs[brand.id] = status
-        _spawn(prepare_first_campaign(brand.id, provider, engine, status, objective))
+        _spawn(prepare_first_campaign(brand.id, provider, engine, status, objective, offer_page_url))
         return status
 
     @admitted_job
@@ -797,6 +805,8 @@ class MarketService:
         inputs = self._relevance_inputs(brand.id, segment)
         product_gaps: list[str] = []
         if verify_product_gaps:
+            if self._session.get(ProductOffer, brand.id):
+                raise MarketError("Product campaigns use the saved product page. Review its evidence or narrow the brief.")
             current = self.relevance_status(brand.id, segment)
             product_gaps = current.dossier.product_gaps_to_verify() if current.dossier else []
             if current.status != "current" or not product_gaps:
@@ -1012,6 +1022,7 @@ async def _run_scan(
                 raise MarketError("This brand has no compiled knowledge to position.")
 
             previous = store.latest_scan(brand_id)
+            product = session.get(ProductOffer, brand_id)
             scanner = MarketScanner(_session_for(provider, brand_id, status, overrides=overrides, compact=compact))
             result = await scanner.scan(
                 artifacts=artifacts,
@@ -1019,7 +1030,8 @@ async def _run_scan(
                 previous=previous,
                 discover=discover,
                 on_progress=lambda _stage, message: status.say(message),
-                **({"profile_limit": 1} if compact else {}),
+                **({"profile_limit": 2, "product_focus": product.name} if product
+                   else {"profile_limit": 1} if compact else {}),
             )
 
             for lead in result.discovered:

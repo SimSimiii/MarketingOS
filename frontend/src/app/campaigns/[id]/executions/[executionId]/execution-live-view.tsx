@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Mail, RefreshCw, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
+import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
 import { AnswerQuestionsCard } from "@/components/answer-questions-card";
 import { AssetCard } from "@/components/asset-card";
 import { ConfirmDialog, useConfirm } from "@/components/confirm-dialog";
@@ -29,7 +30,7 @@ import { formatDuration } from "@/lib/format";
 import { reduceRun, runsPerRole } from "@/lib/run-timeline";
 import { ROLE_CATALOG } from "@/lib/specialists";
 import { cn } from "@/lib/utils";
-import type { ExecutionStatus, GeneratedAsset } from "@/lib/types";
+import type { Campaign, ExecutionStatus, GeneratedAsset } from "@/lib/types";
 import { refreshPage } from "@/lib/page-data";
 import { activityLabel, executionReview, problemText } from "@/lib/product-progress";
 
@@ -124,6 +125,7 @@ export function ExecutionLiveView({
   campaignId,
   brandId,
   campaignName,
+  campaign,
   initialStatus,
   initialAssets,
   initialResult,
@@ -136,6 +138,7 @@ export function ExecutionLiveView({
   brandId: string | null;
   /** Null when the campaign could not be read - the run still renders. */
   campaignName: string | null;
+  campaign: Campaign | null;
   initialStatus: ExecutionStatus;
   initialAssets: GeneratedAsset[];
   initialResult: Record<string, unknown> | null;
@@ -221,6 +224,10 @@ export function ExecutionLiveView({
   const needsAttention =
     report !== null && (report.contract_violations.length > 0 || verdictsBelow.length > 0);
   const toLookAt = verdictsBelow.length + (report?.contract_violations.length ?? 0);
+  const acquisitionEmail = assets.find((asset) => asset.asset_type === "email");
+  const deliveredBrief = acquisitionEmail?.asset_metadata?.selected_brief as { next_step_url?: unknown } | undefined;
+  const deliveredDestination = typeof deliveredBrief?.next_step_url === "string"
+    && /^https?:\/\//i.test(deliveredBrief.next_step_url) ? deliveredBrief.next_step_url : null;
 
   const deliverables = (
     <section aria-labelledby="deliverables-title" className="space-y-4">
@@ -240,6 +247,26 @@ export function ExecutionLiveView({
         <div className="flex flex-wrap gap-2">
           <CopyAllButton assets={assets} />
           <ExportAllButton assets={assets} />
+          {!isLive && acquisitionEmail && campaign?.brand_id && !campaign.channel
+            && campaign.intent?.objective === "acquisition" && (
+              <NewCampaignDialog acquisitionOnly
+                trigger={<Button variant="outline" type="button">Prepare next acquisition email</Button>}
+                prefill={{
+                  brandId: campaign.brand_id,
+                  productDescription: campaign.product_description,
+                  productUrl: campaign.product_url,
+                  audienceSegment: campaign.audience_segment,
+                  acquisitionRequest: campaign.prospect_id ? null : campaign.request,
+                  sourceCampaignId: campaign.id,
+                  targetMarket: campaign.target_market,
+                  ctaUrl: campaign.intent.affiliate_purchase ? campaign.cta_url : deliveredDestination ?? campaign.cta_url,
+                  goals: campaign.goals,
+                  intent: campaign.intent,
+                  senderName: campaign.sender_name,
+                  senderRole: campaign.sender_role,
+                }}
+              />
+            )}
         </div>
       </div>
       {assets.length === 0 ? (

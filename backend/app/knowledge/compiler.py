@@ -18,10 +18,12 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
 from app.ai.model_router import ModelTier
+from app.ingestion.loaders.html_extract import is_entry_product_page, product_page_slug
 from app.ingestion.loaders.public_content import content_issues
 from app.knowledge.artifacts import (
     AudienceModel,
@@ -268,7 +270,8 @@ class KnowledgeCompiler:
             tier=ModelTier.BALANCED,
             template="knowledge_profile",
             variables={"material": corpus.digest(18_000 if self._compact else _PROFILE_DIGEST_CHARS),
-                       "compact": self._compact, "commercial_evidence": "\n\n".join(excerpts)},
+                       "compact": self._compact, "commercial_evidence": "\n\n".join(excerpts),
+                       "product_focus": corpus.product_focus},
             task="Read the material and write down what this business is and what it sells.",
             schema=_FirstCampaignProfile if self._compact else _ProfilePass,
         )
@@ -298,7 +301,8 @@ class KnowledgeCompiler:
                         role=ROLE_ID,
                         tier=ModelTier.BALANCED,
                         template="knowledge_evidence",
-                        variables={"material": material, "compact": self._compact},
+                        variables={"material": material, "compact": self._compact,
+                                   "product_focus": corpus.product_focus},
                         task=(
                             "List every checkable fact in these documents. Quote the exact "
                             "supporting text for each one and give the document id it came from."
@@ -664,6 +668,53 @@ class _ReadingPlan:
     unread: int = 0
 
 
+def _compact_priority(document: Document) -> int:
+    path = urlparse(document.source).path.strip("/")
+    if not path or path in {"en", "fr", "de", "es"}:
+        return 0
+    if re.search(r"(?:pricing|prices|plans|tarifs)", path, re.IGNORECASE):
+        return 1
+    if is_entry_product_page(document.source):
+        return 2
+    return 3 if product_page_slug(document.source) else 4
+
+
+def _retail_readings(documents: list[Document], budget: int, total: int) -> _ReadingPlan:
+    """Give each linked offer a turn within the existing compact call budget."""
+    # A full-size first slice can contain only navigation and still crowd out
+    # all other offers. Start product slices at the main heading when present.
+    # Keep contiguous text so ordinary quote validation still applies.
+    excerpt_size = max(1, min(4_000, budget // 3))
+    readings: list[_Reading] = []
+    for document in documents:
+        start = 0
+        if product_page_slug(document.source):
+            heading = re.search(r"^# [^\n]+", document.content, re.MULTILINE)
+            if heading:
+                start = heading.start()
+        text = document.content[start:start + _EVIDENCE_DOCUMENT_CHARS]
+        pieces: list[str] = []
+        while text:
+            end = min(len(text), excerpt_size)
+            if end < len(text):
+                paragraph_end = text.rfind("\n\n", end * 3 // 4, end)
+                if paragraph_end > 0:
+                    end = paragraph_end + 2
+            pieces.append(text[:end])
+            text = text[end:]
+        readings.extend(_Reading(document, piece, part, len(pieces))
+                        for part, piece in enumerate(pieces, start=1) if piece.strip())
+    batches: list[list[_Reading]] = [[] for _ in range((total + budget - 1) // budget)]
+    remaining = [min(budget, total - index * budget) for index in range(len(batches))]
+    for reading in sorted(readings, key=lambda item: item.part):
+        index = next((index for index, size in enumerate(remaining) if size >= len(reading.text)), None)
+        if index is not None:
+            batches[index].append(reading)
+            remaining[index] -= len(reading.text)
+    unread = sum(len(document.content) for document in documents) - (total - sum(remaining))
+    return _ReadingPlan([batch for batch in batches if batch], unread=unread)
+
+
 def _readings(corpus: SourceCorpus, budget: int, total: int, *, balanced: bool = False) -> _ReadingPlan:
     """Every call the evidence pass will make, and what each one reads.
 
@@ -685,15 +736,9 @@ def _readings(corpus: SourceCorpus, budget: int, total: int, *, balanced: bool =
     unread = 0
     documents = list(corpus.documents)
     if balanced:
-        from urllib.parse import urlparse
-
-        def priority(document):
-            path = urlparse(document.source).path.strip("/")
-            if not path or path in {"en", "fr", "de", "es"}:
-                return 0
-            return 1 if re.search(r"(?:pricing|prices|plans|tarifs)", path, re.IGNORECASE) else 2
-
-        documents.sort(key=priority)
+        documents.sort(key=_compact_priority)
+        if sum(bool(product_page_slug(document.source)) for document in documents) >= 2:
+            return _retail_readings(documents, budget, total)
     candidates = []
     share = _EVIDENCE_DOCUMENT_CHARS if len(documents) > 1 else total
     for document in documents:

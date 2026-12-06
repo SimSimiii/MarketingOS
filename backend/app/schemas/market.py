@@ -14,6 +14,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    HttpUrl,
     field_serializer,
     field_validator,
     model_validator,
@@ -314,6 +315,11 @@ class JobStatusRead(BaseModel):
     cost_usd: float = 0.0
     campaign_id: UUID | None = None
     audience: str = ""
+    objective: str = ""
+    preparation_steps: dict[str, Literal["running", "ready", "reused", "needs_input"]] = Field(
+        default_factory=dict,
+    )
+    audience_attempt: int = 0
 
     @field_serializer("input_tokens", "output_tokens", "cache_read_tokens")
     def hide_tokens(self, value: int) -> int:
@@ -326,6 +332,7 @@ class JobStatusRead(BaseModel):
 
 class FirstCampaignRequest(BaseModel):
     objective: str = Field(min_length=10, max_length=2000)
+    offer_page_url: HttpUrl | None = None
 
     @field_validator("objective", mode="before")
     @classmethod

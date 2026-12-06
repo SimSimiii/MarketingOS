@@ -31,6 +31,7 @@ from app.ingestion.extraction_policy import WEB_EXTRACTION_VERSION
 from app.ingestion.loaders.html_extract import (
     extract_content,
     extract_link_candidates,
+    is_entry_product_page,
     is_worth_reading,
     priority_of,
     within_source_site,
@@ -160,6 +161,8 @@ class SiteCrawler:
             for _ in range(count):
                 frontier.sort(key=lambda item: (
                     -max(125 if self._preserve_overview and _family(item[0]) == "pricing" else 0,
+                         140 if self._preserve_overview and is_entry_product_page(item[0])
+                         and not families["entry_offer"] else 0,
                          item[3] + _crawl_priority(item[0]) - priority_of(item[0])
                          - 15 * families[_family(item[0])]),
                     item[1], len(item[0]), item[0],
@@ -167,6 +170,8 @@ class SiteCrawler:
                 item = frontier.pop(0)
                 batch.append(item)
                 families[_family(item[0])] += 1
+                if is_entry_product_page(item[0]):
+                    families["entry_offer"] += 1
                 if urlsplit(item[0]).path.endswith('/llms.txt'):
                     # Discover the inventory before spending the remaining
                     # budget on already queued SDK/reference siblings.

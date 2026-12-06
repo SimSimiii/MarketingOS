@@ -20,6 +20,7 @@ from app.market.store import prospect_contacts, unseen_alerts
 from app.marketing.preflight import PROOF_KINDS
 from app.models.brand import Brand
 from app.models.market import ProofCandidateRow, ProspectRow, Rival
+from app.models.product_offer import ProductOffer
 from app.repositories.brand_repository import BrandRepository
 from app.schemas.market import (
     AudienceRead,
@@ -147,13 +148,16 @@ def read_jobs(session: SessionDep, principal: PrincipalDep) -> list[JobStatusRea
 async def prepare_first_campaign(
     brand_id: UUID, data: FirstCampaignRequest, session: SessionDep, provider: AIProviderDep,
 ) -> JobStatusRead:
+    brand = _brand(session, brand_id)
+    if data.offer_page_url and session.get(ProductOffer, brand_id):
+        raise HTTPException(422, "This campaign uses the saved product URL.")
     current = job_for(brand_id)
     if current and current.kind == "first_campaign" and current.state == "running":
         return JobStatusRead(**vars(current))
-    brand = _brand(session, brand_id)
     try:
         job = MarketService(session).launch_first_campaign(
             brand, provider, session.get_bind(), objective=data.objective,
+            offer_page_url=str(data.offer_page_url) if data.offer_page_url else None,
         )
     except MarketError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc

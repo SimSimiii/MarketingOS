@@ -6,7 +6,7 @@ import { BookOpen, Compass, Files, LayoutDashboard, Palette, MailCheck } from "l
 import { cn } from "@/lib/utils";
 import { normalizePath } from "@/lib/paths";
 
-export function BrandNav({ brandId, counts }: { brandId: string; counts: { sources: number; facts: number | null; rivals: number; alerts: number } }) {
+export function BrandNav({ brandId, counts, product }: { brandId: string; counts: { sources: number; facts: number | null; rivals: number; alerts: number }; product?: boolean }) {
   const pathname = normalizePath(usePathname());
   const base = `/brands/${brandId}`;
   const items = [
@@ -16,11 +16,11 @@ export function BrandNav({ brandId, counts }: { brandId: string; counts: { sourc
     { href: `${base}/market`, label: "Market", hint: "Buyers & competitors", icon: Compass, badge: counts.alerts || counts.rivals },
     { href: `${base}/email-analysis`, label: "Email review", hint: "Analyse your draft", icon: MailCheck, badge: null },
     { href: `${base}/identity`, label: "Identity", hint: "Email appearance", icon: Palette, badge: null },
-  ];
+  ].filter((item) => !product || item.label !== "Identity");
   const active = items.filter((item) => item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`)).sort((a, b) => b.href.length - a.href.length)[0]?.href;
   return (
     <nav
-      aria-label="Brand workspace"
+      aria-label={product ? "Product workspace" : "Brand workspace"}
       className="grid grid-cols-2 gap-1.5 rounded-2xl bg-black/25 p-1.5 shadow-[inset_0_1px_2px_0_oklch(0_0_0/30%)] ring-1 ring-white/[0.06] sm:grid-cols-3 xl:grid-cols-6"
     >
       {items.map(({ icon: Icon, ...item }) => {

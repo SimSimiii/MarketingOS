@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from app.knowledge.artifacts import KnowledgeArtifacts
+from app.knowledge.ledger import EvidenceContext
 from app.market.capabilities import derive_capability_profile
 from app.market.relevance import (
     CampaignReadiness,
@@ -157,6 +158,60 @@ def test_generic_workflow_does_not_license_an_email_with_a_decisive_audience_gap
     dossier = scoped_dossier(audience_question=question)
     assert dossier.first_email_scope.audience_decision_question == question
     assert recommendation_for_request(dossier, REQUEST).readiness is CampaignReadiness.DISCOVERY_ONLY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("destination", "case"), [
+    ("https://example.com/products/starter-kit", "admitted"),
+    ("https://example.com/products/different-kit", "unverified_url"),
+    ("https://example.com/products/starter-kit", "withheld"),
+    ("https://example.com/products/starter-kit", "stock_required"),
+    ("https://example.com/products/starter-kit", "audience_gap"),
+])
+async def test_product_page_draft_keeps_validated_route_and_commercial_limits(destination, case):
+    evidence = ledger()
+    product = evidence.get("E2")
+    assert product is not None
+    product.source = "https://example.com/products/starter-kit"
+    product.context = EvidenceContext(source_kind="official_documentation", claim_scope="capability",
+                                      verification="quote_verified_in_material")
+    profile = derive_capability_profile(evidence, knowledge_id=uuid4(), knowledge_version=1)
+    request = REQUEST + (" Guarantee the item is in stock." if case == "stock_required" else "")
+    scope = FirstEmailScope(status="addressed", workflow="Route support through one shared inbox; view the kit.",
+                            evidence_ids=["E2"], product_page_url=destination)
+    proposal = RelevanceProposal(
+        defining_need_fit=DefiningNeedFit(status="partial", evidence_ids=["E2"],
+                                         caveat="Some audiences require a different stack."),
+        first_email_scope=scope,
+        ranked_relevance=[RankedRelevanceProposal(evidence_id="E2", why="Product mechanism",
+            band=RelevanceBand.WITHHOLD if case == "withheld" else RelevanceBand.SUPPORT)],
+        problem_fits=[ProblemFitProposal(problem_id="P1", verdict=FitVerdict.SOLVED, evidence_ids=["E1"])],
+    )
+    reviewed = scope
+    if case == "stock_required":
+        reviewed = scope.model_copy(update={"status": "partial", "unmet_user_requirements": ["Verified stock"]})
+    elif case == "audience_gap":
+        reviewed = scope.model_copy(update={"status": "partial",
+                                           "audience_decision_question": "Can teams separate each client's inbox?"})
+    provider = RoleScriptedProvider()
+    provider.push("relevance_dossier", proposal.model_dump_json())
+    provider.push("first_email_scope_review", reviewed.model_dump_json())
+    dossier = await RelevanceAnalyst(make_session(provider)).analyse(
+        artifacts=KnowledgeArtifacts(evidence=evidence), knowledge_id=profile.knowledge_id, knowledge_version=1,
+        research=research(), research_id=uuid4(), research_version=1,
+        positioning=positioning(), market_scan_id=uuid4(), market_scan_version=1,
+        capability_profile=profile, compact=True, draft_request=request,
+    )
+    recommendation = recommendation_for_request(dossier, request)
+    if case == "admitted":
+        assert recommendation.readiness is CampaignReadiness.GO_NARROW
+        assert "does not quote a price" in recommendation.recommended_next_action
+        assert dossier.first_email_scope.product_page_url == destination
+        assert any("availability" in item for item in dossier.first_email_scope.excluded_promises)
+        assert recommendation_for_request(dossier, request + " Change the offer.").readiness is CampaignReadiness.DISCOVERY_ONLY
+    else:
+        assert recommendation.readiness is CampaignReadiness.DISCOVERY_ONLY
+        assert not dossier.first_email_scope.product_page_url
 
 
 def test_scoped_constraints_and_task_reach_strategy_without_erasing_the_rejected_promise():

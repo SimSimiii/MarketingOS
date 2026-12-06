@@ -9,6 +9,7 @@ import { ArrowRight, BookOpen, Compass, Files, Mail, Megaphone, Users } from "lu
 import { BrandKnowledgeDialog } from "./brand-knowledge-dialog";
 import { DraftReviewCard } from "./draft-review-card";
 import { FirstCampaignCard } from "./first-campaign-card";
+import { ProductOffersCard } from "./product-offers-card";
 import { BrandSectionHeader } from "../brand-ui";
 import { StatusBadge } from "@/components/status-badge";
 import { StatFigure, StatTile } from "@/components/stat-tile";
@@ -49,19 +50,22 @@ export function BrandOverviewView() {
   // unfiltered answer can never show another business's work here.
   const ours = campaigns.filter((campaign) => campaign.brand_id === brandId);
   const rivals = market?.rivals.filter((rival) => !rival.muted) ?? [];
+  const product = brand.product_offer;
 
   return (
     <div className="space-y-6">
-      <BrandSectionHeader title="Overview" description="Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns." actions={<BrandReportDialog brandId={brandId} />} />
-      <Card>
+      <BrandSectionHeader title="Overview" description={product ? "Review the evidence, buyers and alternatives for this product." : "Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns."} actions={<BrandReportDialog brandId={brandId} />} />
+      {!product && <Card>
         <CardHeader><CardTitle>Promote this offer</CardTitle></CardHeader>
         <CardContent>
           <NewCampaignDialog defaultBrandId={brandId}
             trigger={<Button>Create an acquisition email</Button>} />
         </CardContent>
-      </Card>
-      {(ours.length === 0 || job?.kind === "first_campaign") && (
+      </Card>}
+      {!product && <ProductOffersCard brandId={brandId} />}
+      {(product || ours.length === 0 || job?.kind === "first_campaign") && (
         <FirstCampaignCard key={`first-campaign:${brandId}`} brandId={brandId}
+          productUrl={product?.url}
           initialJob={job?.kind === "first_campaign" ? job : null} />
       )}
       {base !== null && <DraftReviewCard key={`draft-review:${brandId}`} brandId={brandId} initialJob={review} />}
@@ -140,7 +144,7 @@ export function BrandOverviewView() {
               <span className="icon-tile flex size-8 items-center justify-center rounded-lg">
                 <Compass className="size-4" aria-hidden="true" />
               </span>
-              Market intelligence
+            {product ? "Compared offers" : "Market intelligence"}
             </CardTitle>
             <Link
               href={`/brands/${brandId}/market`}
@@ -153,6 +157,20 @@ export function BrandOverviewView() {
             {market?.positioning ? (
               <>
                 <p>{positioningSentence(market.positioning)}</p>
+                {product && market.profiles.length > 0 && (
+                  <ul className="space-y-2">
+                    {market.profiles.map((profile) => (
+                      <li key={`${profile.name}-${profile.url}`}>
+                        {/^https?:\/\//i.test(profile.url)
+                          ? <a href={profile.url} target="_blank" rel="noreferrer" className="font-medium underline underline-offset-2">{profile.name}</a>
+                          : <span className="font-medium">{profile.name}</span>}
+                        <p className="text-xs text-muted-foreground">{profile.verified
+                          ? (profile.rationale_status === "source_linked_hypothesis" ? profile.why : "Offer page read. Open Market to compare the captured facts.")
+                          : "No verified comparison from this page."}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <div className="grid grid-cols-3 gap-3 rounded-xl bg-black/20 p-4 ring-1 ring-white/[0.05]">
                   <StatFigure label="Competitors" value={rivals.length} />
                   <StatFigure label="Proof waiting" value={market.pending_proof} />
@@ -192,7 +210,7 @@ export function BrandOverviewView() {
             <span className="icon-tile flex size-8 items-center justify-center rounded-lg">
               <Megaphone className="size-4" aria-hidden="true" />
             </span>
-            Campaigns for this brand
+            {product ? "Campaigns for this product" : "Campaigns for this brand"}
           </CardTitle>
           <Link
             href={`/campaigns?brand=${brandId}`}

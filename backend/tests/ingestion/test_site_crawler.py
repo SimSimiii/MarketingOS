@@ -82,6 +82,29 @@ async def test_small_budget_includes_linked_catalogues_before_repeated_skus():
     assert len(documents) == 4
     assert any(document.source.endswith("/collections/backpacks") for document in documents)
 
+
+@pytest.mark.asyncio
+async def test_brand_crawl_reserves_room_for_a_linked_starter_kit():
+    root = "https://example.com"
+    refills = {f"{root}/products/camera-refill-{i}": FILLER for i in range(12)}
+    links = "".join(f'<a href="{url}">Refill</a>' for url in refills)
+    pages = {
+        f"{root}/": FILLER + links + '<a href="/collections/kits">Starter kits</a>',
+        f"{root}/collections/kits": FILLER + '<a href="/products/analog-starter-kit">Get started</a>',
+        f"{root}/products/analog-starter-kit": FILLER,
+        **refills,
+    }
+    visited = []
+
+    def handler(request):
+        visited.append(str(request.url))
+        return httpx.Response(200, text=pages[str(request.url)])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        documents = await SiteCrawler(http, max_pages=6, preserve_overview=True).crawl(f"{root}/")
+    assert len(visited) == 6
+    assert f"{root}/products/analog-starter-kit" in {doc.source for doc in documents}
+
 PAGES = {
     "https://example.com/": f"""
         <html><head><title>Home</title></head><body>

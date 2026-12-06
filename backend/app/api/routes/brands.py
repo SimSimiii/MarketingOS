@@ -4,9 +4,11 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from app.api.deps import AIProviderDep, PrincipalDep, SessionDep
+from app.auth.principal import Principal
 from app.core.public_http import fetch_page, public_client
 from app.ingestion.exceptions import LoaderError
 from app.ingestion.loaders.site_identity import read_identity
@@ -18,6 +20,7 @@ from app.models.campaign import Campaign
 from app.models.knowledge_artifacts import KnowledgeArtifactSet
 from app.models.knowledge_document import KnowledgeDocument
 from app.models.market import MarketScan, ProofCandidateRow, RadarEventRow, Rival
+from app.models.product_offer import ProductOffer
 from app.repositories.brand_repository import BrandRepository
 from app.schemas.brand import (
     BrandCreateRequest,
@@ -28,6 +31,8 @@ from app.schemas.brand import (
     DraftReviewJobRead,
     DraftReviewRequest,
     KnowledgeArtifactsRead,
+    ProductOfferCreate,
+    ProductOfferRead,
 )
 from app.services import draft_review
 from app.services.knowledge_compilation import (
@@ -113,9 +118,17 @@ def create_brand(
 
 
 @router.get("", response_model=list[BrandRead])
-def list_brands(session: SessionDep, principal: PrincipalDep) -> list[BrandRead]:
-    brands = BrandRepository(session, principal).list_all()
-    return [BrandRead.model_validate(brand) for brand in brands]
+def list_brands(
+    session: SessionDep, principal: PrincipalDep, include_products: bool = False,
+) -> list[BrandRead]:
+    brands = BrandRepository(session, principal).list_all(include_product_scopes=include_products)
+    if not include_products or not brands:
+        return [BrandRead.model_validate(brand) for brand in brands]
+    products = {item.id: ProductOfferRead.model_validate(item) for item in session.exec(
+        select(ProductOffer).where(col(ProductOffer.id).in_([brand.id for brand in brands]))
+    )}
+    return [BrandRead.model_validate(brand).model_copy(update={"product_offer": products.get(brand.id)})
+            for brand in brands]
 
 
 @router.get("/overview", response_model=list[BrandOverviewRead])
@@ -131,7 +144,7 @@ def list_overview(session: SessionDep, principal: PrincipalDep) -> list[BrandOve
     brand in turn - is what makes a list of five businesses feel like five
     pages.
     """
-    brands = BrandRepository(session, principal).list_all()
+    brands = BrandRepository(session, principal).list_all(include_product_scopes=False)
     if not brands:
         return []
 
@@ -202,7 +215,48 @@ def get_brand(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -> B
     brand = BrandRepository(session, principal).get(brand_id)
     if brand is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Brand not found")
-    return BrandRead.model_validate(brand)
+    result = BrandRead.model_validate(brand)
+    if product := session.get(ProductOffer, brand_id):
+        result.product_offer = ProductOfferRead.model_validate(product)
+    return result
+
+
+def _product_parent(session: Session, principal: Principal, brand_id: UUID) -> Brand:
+    brand = BrandRepository(session, principal).get(brand_id)
+    if brand is None or session.get(ProductOffer, brand_id) is not None:
+        raise HTTPException(404, "Brand not found")
+    return brand
+
+
+@router.get("/{brand_id}/products", response_model=list[ProductOfferRead])
+def list_products(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -> list[ProductOfferRead]:
+    _product_parent(session, principal, brand_id)
+    products = session.exec(select(ProductOffer).where(ProductOffer.parent_brand_id == brand_id)
+                            .order_by(ProductOffer.name, ProductOffer.id))
+    return [ProductOfferRead.model_validate(product) for product in products]
+
+
+@router.post("/{brand_id}/products", response_model=ProductOfferRead, status_code=201)
+def create_product(
+    brand_id: UUID, data: ProductOfferCreate, session: SessionDep, principal: PrincipalDep,
+) -> ProductOfferRead:
+    brand = _product_parent(session, principal, brand_id)
+    url = str(data.url)
+    existing = select(ProductOffer).where(ProductOffer.parent_brand_id == brand_id, ProductOffer.url == url)
+    if product := session.exec(existing).first():
+        return ProductOfferRead.model_validate(product)
+    scope = Brand(name=brand.name, owner_id=brand.owner_id, website_url=url)
+    product = ProductOffer(id=scope.id, parent_brand_id=brand_id, name=data.name, url=url)
+    try:
+        session.add(scope)
+        session.flush()
+        session.add(product)
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        if not (product := session.exec(existing).first()):
+            raise
+    return ProductOfferRead.model_validate(product)
 
 
 @router.patch("/{brand_id}/style", response_model=BrandRead)
@@ -296,7 +350,6 @@ def delete_brand(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -
     if brand is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Brand not found")
     from sqlalchemy import select
-    from sqlalchemy.exc import IntegrityError
     from sqlmodel import SQLModel
 
     from app.services.market_service import all_jobs
@@ -310,6 +363,8 @@ def delete_brand(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -
     session.execute(delete(BackgroundJob).where(BackgroundJob.brand_id == brand_id, ~BackgroundJob.active))
     for table in SQLModel.metadata.tables.values():
         for foreign_key in table.foreign_keys:
+            if table is ProductOffer.__table__ and foreign_key.parent.name == "id":
+                continue  # The scope's metadata is removed by its FK cascade.
             if foreign_key.target_fullname == "brand.id" and session.execute(select(foreign_key.parent).where(
                     foreign_key.parent == brand_id
                 ).limit(1)).first() is not None:

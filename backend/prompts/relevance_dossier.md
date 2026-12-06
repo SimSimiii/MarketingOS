@@ -40,6 +40,14 @@ Keep its full defining_need_fit honest; separately assess first_email_scope:
   the feature is available at that signup. If availability is an open question
   and is essential to the chosen workflow, choose another supported action or
   mark this scope partial and include the question in decision_gaps.
+- If the request asks for a next step toward buying, viewing a specific verified
+  retail product page can meet that request. Preserve a documented mechanism
+  that serves this audience. Set product_page_url to the exact source URL of
+  a cited official evidence record for that product. Name the action as viewing
+  the offer. Keep price, promotion, availability, delivery, and immediate purchase
+  out of the workflow and in excluded_promises. A missing optional price or
+  stock status does not block this path. An explicitly required price, budget,
+  stock promise, checkout, or audience requirement must still be satisfied.
 - Write the scope as one path through one offer. For every capability in that
   path, check evidence for the same plan and setup. A general capability claim
   cannot erase a named plan condition, and support for ordinary use does not

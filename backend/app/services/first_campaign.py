@@ -13,12 +13,15 @@ from sqlmodel import Session
 
 from app.ai.base import AIProvider
 from app.auth.principal import Principal
+from app.ingestion.documents import SourceType
+from app.ingestion.exceptions import IngestionError
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
 from app.market.audience_research import research_from_map
 from app.market.demand import AudienceSegment
 from app.market.relevance import CampaignReadiness, recommendation_for_request
 from app.marketing.intent import CampaignIntent
 from app.models.brand import Brand
+from app.models.product_offer import ProductOffer
 from app.models.user import User
 from app.runtime.model_session import RoleCall
 from app.schemas.campaign import CampaignCreateRequest
@@ -74,9 +77,11 @@ class _StageProgress(JobStatus):
 
 async def prepare_first_campaign(
     brand_id: UUID, provider: AIProvider, engine: Engine, status: JobStatus, objective: str,
+    offer_page_url: str | None = None,
 ) -> None:
     deadline = monotonic() + _PREPARATION_SECONDS
     request = f"Write exactly one email. {objective}"
+    steps = status.preparation_steps
 
     def check_time() -> None:
         if monotonic() >= deadline:
@@ -84,15 +89,23 @@ async def prepare_first_campaign(
                 "Preparation reached its time budget. Saved research can be reused when you continue."
             )
 
-    async def stage(label: str, run: Callable[[JobStatus], Awaitable[None]]) -> None:
+    async def stage(
+        label: str, run: Callable[[JobStatus], Awaitable[None]], *, step: str | None = None,
+    ) -> None:
         check_time()
+        if step:
+            steps[step] = "running"
         status.say(label)
         child = _StageProgress(status)
         await run(child)
         if child.state != "done":
             raise MarketError(child.error or child.message or label)
+        if step:
+            steps[step] = "ready"
 
     def finish(message: str) -> None:
+        if steps.get("fit") == "running":
+            steps["fit"] = "needs_input"
         status.summary = message
         status.say(message)
         status.state = "done"
@@ -102,46 +115,83 @@ async def prepare_first_campaign(
             brand = db.get(Brand, brand_id)
             if brand is None:
                 raise MarketError("This brand no longer exists.")
+            product = db.get(ProductOffer, brand_id)
+            if product is not None:
+                offer_page_url = product.url
+                request += (
+                    f" Promote only the selected product, {product.name}. Invite readers to view its official "
+                    "offer page. Use only facts documented for the selected product and any applicable variant."
+                )
             scope = ArtifactScope(brand_id=brand_id)
             artifacts = ArtifactStore(db)
             documents = artifacts.source_documents(scope)
-            if not documents:
-                if not brand.website_url:
-                    raise MarketError("Add the brand website or a source document.")
+            steps["sources"] = "running"
+            read_sources = False
+            if not documents and brand.website_url and product is None:
+                read_sources = True
                 status.say("Reading the brand website and its most useful linked pages")
-                await KnowledgeService(db).ingest_source(brand.website_url, brand_id=brand_id, max_pages=9)
+                try:
+                    await KnowledgeService(db).ingest_source(brand.website_url, brand_id=brand_id, max_pages=9)
+                except IngestionError:
+                    if not offer_page_url:
+                        raise
                 documents = artifacts.source_documents(scope)
-            if await KnowledgeService(db).refresh_imported_logo(brand):
+            if offer_page_url and not any(doc.source_url == offer_page_url for doc in documents):
+                check_time()
+                read_sources = True
+                status.say("Reading the offer page you supplied")
+                try:
+                    await KnowledgeService(db).ingest_source(
+                        offer_page_url, brand_id=brand_id, source_type=SourceType.WEBSITE, crawl=False,
+                    )
+                except IngestionError as exc:
+                    if product is not None:
+                        raise MarketError("Could not read the selected product page. Check that it opens "
+                                          "publicly and try again.") from exc
+                    raise MarketError("Could not read the offer page. Check that it opens publicly, "
+                                      "then retry or clear the link to continue with saved sources.") from exc
+                documents = artifacts.source_documents(scope)
+            if not documents:
+                raise MarketError("Add a public offer page, the brand website, or a source document.")
+            steps["sources"] = "ready" if read_sources else "reused"
+            if product is None and await KnowledgeService(db).refresh_imported_logo(brand):
                 status.say("The imported logo is unavailable; the email will use the brand name")
             stored = artifacts.load(scope)
             recompiled = stored is None or stored.fingerprint != fingerprint_documents(documents)
             if recompiled:
                 check_time()
+                steps["product"] = "running"
                 status.say("Compiling the product facts needed for the first campaign")
                 job = CompilationJob(state="running", brand_id=brand_id, brand_name=brand.name)
                 await _compile(brand_id, engine, provider, job, compact=True,
                                on_progress=status.say, on_call=status.record)
                 if job.state != "completed":
                     raise MarketError(job.message)
+                steps["product"] = "ready"
             else:
+                steps["product"] = "reused"
                 status.say("Reusing the compiled knowledge")
 
             market = MarketService(db)
-            stages: list[tuple[str, Callable[[JobStatus], Awaitable[None]]]] = []
+            stages: list[tuple[str, str, Callable[[JobStatus], Awaitable[None]]]] = []
             if market.snapshot(brand_id) is None:
                 _require_search(provider, "rival_scout")
-                stages.append(("Checking the main market alternative", lambda job: _run_scan(
+                stages.append(("alternatives", "Checking the main market alternative", lambda job: _run_scan(
                     brand_id, provider, engine, True, job, compact=True,
                 )))
+            else:
+                steps["alternatives"] = "reused"
             demand = market.demand(brand_id)
             if demand is None or recompiled:
                 _require_search(provider, "audience_cartographer")
-                stages.append(("Comparing the strongest audience hypotheses", lambda job: _run_audience_map(
+                stages.append(("buyers", "Comparing the strongest audience hypotheses", lambda job: _run_audience_map(
                     brand_id, provider, engine, job, compact=True,
                 )))
+            else:
+                steps["buyers"] = "reused"
             if stages:
                 outcomes = await asyncio.gather(
-                    *(stage(label, run) for label, run in stages), return_exceptions=True,
+                    *(stage(label, run, step=step) for step, label, run in stages), return_exceptions=True,
                 )
                 for outcome in outcomes:
                     if isinstance(outcome, BaseException):
@@ -149,8 +199,10 @@ async def prepare_first_campaign(
                 demand = market.demand(brand_id)
             if demand is None:
                 raise MarketError("No audience map was saved.")
+            steps["fit"] = "running"
+            offer_name = product.name if product else brand.name
             upgrade_audiences = {item.name for item in demand.ranked
-                                 if _requires_existing_use(item, brand.name)}
+                                 if _requires_existing_use(item, offer_name)}
             if upgrade_audiences:
                 status.say("Keeping existing users as a separate upgrade opportunity.")
             candidates = [
@@ -188,6 +240,7 @@ async def prepare_first_campaign(
             previous_block = ""
             for index, candidate in enumerate(candidates):
                 check_time()
+                status.audience_attempt = index + 1
                 status.audience = candidate.name
                 research = market.store.latest_research(brand_id, candidate.name)
                 if research is None:
@@ -200,7 +253,11 @@ async def prepare_first_campaign(
                 saved_scope = getattr(receipt.dossier, "first_email_scope", None) if receipt.dossier else None
                 needs_scope = (automatic_request and receipt.dossier is not None
                                and (saved_scope is None or saved_scope.request != request
-                                    or saved_scope.audience_decision_question is None))
+                                    or saved_scope.audience_decision_question is None
+                                    or (saved_scope.product_page_url is None
+                                        and saved_scope.status != "addressed"
+                                        and (saved := recommendation_for_request(receipt.dossier, request))
+                                        is not None and saved.readiness is CampaignReadiness.DISCOVERY_ONLY)))
                 if receipt.status != "current" or needs_scope:
                     await stage("Matching the audience's need to verified product facts", lambda job, segment=candidate.name, draft=automatic_request: _run_relevance_dossier(
                         brand_id, provider, engine, job, segment=segment, compact=True,
@@ -219,7 +276,8 @@ async def prepare_first_campaign(
                     gaps = [decision_question]
                 # Optional decision questions must not buy another research
                 # pass when the saved contract already permits a scoped draft.
-                if gaps and not can_draft and not receipt.dossier.verified_product_questions and not recovery_attempted:
+                if (product is None and gaps and not can_draft
+                        and not receipt.dossier.verified_product_questions and not recovery_attempted):
                     recovery_attempted = True
                     _require_search(provider, "material_researcher")
                     await stage("Checking the product questions that can change the recommendation",
@@ -255,26 +313,35 @@ async def prepare_first_campaign(
                        + explanation)
                 return
 
+            steps["fit"] = "ready"
+            steps["brief"] = "running"
             owner = db.get(User, brand.owner_id) if brand.owner_id else None
             if brand.owner_id and owner is None:
                 raise MarketError("The brand owner is no longer available.")
             principal = Principal(owner)
+            scope = receipt.dossier.first_email_scope
+            page_url = (scope.product_page_url if scope is not None
+                        and recommendation is not receipt.dossier.recommendation else None)
             campaign = CampaignService(db, provider, principal).create_campaign(CampaignCreateRequest(
-                name=f"{brand.name[:226]} — first campaign",
+                name=f"{product.name if product else brand.name[:226]} — first campaign",
                 request=request,
                 brand_id=brand_id,
                 audience_segment=candidate.name,
+                product_url=product.url if product else None,
+                cta_url=product.url if product else page_url or None,
                 intent=CampaignIntent(
                     objective="acquisition",
                     objective_source="user",
                     reader_relationship="prospect",
                     relationship_source="user",
                     own_offer_acquisition=True,
+                    desired_action="View the selected product page" if product else "",
                 ),
                 policy_preset="fast",
                 strategy_mode="planned",
             ))
             status.campaign_id = campaign.id
+            steps["brief"] = "ready"
             finish(" ".join(filter(None, [
                 previous_block,
                 receipt.dossier.orientation,

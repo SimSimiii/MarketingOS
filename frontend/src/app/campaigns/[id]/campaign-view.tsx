@@ -6,6 +6,7 @@ import { ArrowRight, ExternalLink, MailCheck, PlayCircle, Quote } from "lucide-r
 
 import { StartCampaignButton } from "@/app/campaigns/[id]/start-campaign-button";
 import { EditBriefDialog } from "@/app/campaigns/[id]/edit-brief-dialog";
+import { AcquisitionArgument } from "@/app/campaigns/[id]/acquisition-argument";
 import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
 import { CampaignActions } from "@/components/campaign-actions";
 import { EmptyState } from "@/components/empty-state";
@@ -48,20 +49,25 @@ export function CampaignDetailView() {
     notFound();
   }
 
-  const [executions, campaignKnowledge, brandKnowledge, generationAdvice] = await Promise.all([
+  const [executions, campaignKnowledge, brandKnowledge, generationAdvice, audience, brand] = await Promise.all([
     api.listCampaignExecutions(id),
     api.listKnowledgeDocuments({ campaignId: id }),
     campaign.brand_id
       ? api.listKnowledgeDocuments({ brandId: campaign.brand_id })
       : Promise.resolve([]),
     api.getCampaignGenerationAdvice(id).catch(() => null),
+    campaign.brand_id && campaign.audience_segment && campaign.intent?.objective === "acquisition" && !campaign.channel
+      ? api.getAudience(campaign.brand_id, campaign.audience_segment).catch(() => null)
+      : Promise.resolve(null),
+    campaign.brand_id ? api.getBrand(campaign.brand_id).catch(() => null) : Promise.resolve(null),
   ]);
-  return { campaign, executions, campaignKnowledge, brandKnowledge, generationAdvice };
+  const relevance = audience?.relevance.find((item) => item.audience_name === campaign.audience_segment);
+  return { campaign, executions, campaignKnowledge, brandKnowledge, generationAdvice, relevance, product: brand?.product_offer };
   }, [id]);
 
   return (
     <PageData state={state}>
-      {({ campaign, executions, campaignKnowledge, brandKnowledge, generationAdvice }) => {
+      {({ campaign, executions, campaignKnowledge, brandKnowledge, generationAdvice, relevance, product }) => {
 
   const knowledge = [...campaignKnowledge, ...brandKnowledge];
   // Runs arrive newest first. The one a returning reader wants is the newest
@@ -75,18 +81,23 @@ export function CampaignDetailView() {
         eyebrow="Campaign"
         title={campaign.name}
         description={campaign.product_description}
-        backTo={{ href: "/campaigns", label: "Campaigns" }}
+        backTo={product ? { href: `/brands/${product.id}`, label: product.name } : { href: "/campaigns", label: "Campaigns" }}
         actions={<>
           <CampaignActions campaign={campaign} redirectOnDeleteTo="/campaigns" />
           {executions.length === 0 && <EditBriefDialog key={campaign.updated_at} campaign={campaign} />}
           {campaign.brand_id && (
             <NewCampaignDialog
+              acquisitionOnly={Boolean(product)}
               trigger={<Button variant="outline">Create another email</Button>}
               prefill={{
                 brandId: campaign.brand_id,
                 productDescription: campaign.product_description,
                 productUrl: campaign.product_url,
                 targetMarket: campaign.target_market,
+                audienceSegment: campaign.audience_segment,
+                acquisitionRequest: product ? campaign.request : null,
+                sourceCampaignId: product ? campaign.id : undefined,
+                ctaUrl: campaign.cta_url,
                 goals: campaign.goals,
                 intent: campaign.intent,
                 senderName: campaign.sender_name,
@@ -102,6 +113,10 @@ export function CampaignDetailView() {
         <Notice tone="warning" title="Affiliate link missing">
           Add your link before running to include it in the export. You can still generate a draft.
         </Notice>
+      )}
+
+      {relevance && generationAdvice && (
+        <AcquisitionArgument campaign={campaign} advice={generationAdvice} relevance={relevance} />
       )}
 
       {generationAdvice?.recommendation && (

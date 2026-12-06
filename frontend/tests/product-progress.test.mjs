@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activityMessage, executionReview, jobProgress, problemText, progressText } from '../src/lib/product-progress.ts';
+import { activityMessage, executionReview, firstCampaignProgress, jobProgress, problemText, progressText } from '../src/lib/product-progress.ts';
+
+test('preparation shows parallel stages and keeps completed work after an interruption', () => {
+  const preparation_steps = { sources: 'ready', product: 'reused', alternatives: 'running', buyers: 'running' };
+  const states = (state) => firstCampaignProgress({ state, preparation_steps }).map(step => step.state);
+  assert.deepEqual(states('running'), ['ready', 'reused', 'running', 'running', 'pending', 'pending']);
+  assert.deepEqual(states('failed'), ['ready', 'reused', 'stopped', 'stopped', 'pending', 'pending']);
+});
 
 test('historical knowledge and research receipts are hidden without changing source logs', () => {
   const lines = [

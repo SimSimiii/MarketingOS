@@ -203,6 +203,20 @@ def is_worth_reading(url: str) -> bool:
     return not (segments & _SKIP_SEGMENTS)
 
 
+def product_page_slug(url: str) -> str:
+    """The slug of a retail detail URL, if it has a recognized product path."""
+    path = urlparse(url).path.lower().rstrip("/")
+    match = re.search(r"/products?/([^/]+)$", path)
+    return match[1] if match else ""
+
+
+def is_entry_product_page(url: str) -> bool:
+    """A linked retail detail page explicitly presented as an entry offer."""
+    words = set(re.split(r"[-_]+", product_page_slug(url)))
+    return bool(words & {"starter", "beginner", "introductory"}
+                and words & {"kit", "set", "pack", "bundle"})
+
+
 def priority_of(url: str) -> int:
     """How badly a marketing system wants this page. Ties break on shallowness -
     /pricing beats /pricing/enterprise/eu when the budget only allows one."""

@@ -26,6 +26,7 @@ from app.ingestion.loaders.registry import default_registry, detect_source_type
 from app.ingestion.loaders.rendered_page import render_public_html
 from app.ingestion.loaders.site_crawler import DEFAULT_MAX_PAGES, SiteCrawler
 from app.ingestion.loaders.site_identity import SiteIdentity, same_site
+from app.ingestion.loaders.website_loader import WebsiteLoader
 from app.ingestion.metadata import build_source_metadata
 from app.ingestion.multimodal_pipeline import MultimodalIngestionPipeline
 from app.ingestion.normalizers.default_normalizer import DefaultNormalizer
@@ -38,6 +39,7 @@ from app.knowledge.store import ArtifactScope, ArtifactStore, current_documents
 from app.models.brand import Brand
 from app.models.campaign import Campaign
 from app.models.knowledge_document import KnowledgeDocument
+from app.models.product_offer import ProductOffer
 from app.repositories.brand_repository import BrandRepository
 from app.repositories.knowledge_repository import KnowledgeDocumentRepository
 
@@ -84,6 +86,9 @@ class KnowledgeService:
         """
         rows = (self._documents.list_for_brand(scope.brand_id) if scope.brand_id is not None
                 else self._documents.list_for_campaign(scope.campaign_id))
+        product = self._session.get(ProductOffer, scope.brand_id) if scope.brand_id else None
+        if product is not None:
+            rows = [doc for doc in rows if doc.source_url == product.url]
         stale = [doc for doc in current_documents(rows, include_unusable=True)
                  if doc.source_type == SourceType.WEBSITE and doc.source_url
                  and not (doc.document_metadata or {}).get("source_redirected_to")
@@ -107,7 +112,8 @@ class KnowledgeService:
         crawler = SiteCrawler(max_pages=1, renderer=render_bounded)
         for doc in stale[:40]:
             try:
-                pages = await crawler.crawl(doc.source_url)
+                pages = ([await WebsiteLoader().load(product.url)] if product
+                         else await crawler.crawl(doc.source_url))
                 if not pages:
                     raise ValueError("No readable source content")
                 for raw in pages:
