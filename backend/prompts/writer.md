@@ -108,6 +108,11 @@ If the brief excludes prices, a free-plan name or a free signup can still be use
 verified, without adding a price, currency or billing period. A CTA to a pricing page does not
 itself ask you to quote a price. State a billing period only if the literal source ties it to the
 exact plan and price you mention. These rules also apply to every rewrite.
+For acquisition, carry over the geographic scope of any price, trial or offer term.
+Use regional terms only when the intended recipients are in that market, or when
+the requested argument explicitly compares named markets. A localized source or
+currency does not tell you where the recipients are. If the audience's market is
+unclear, omit the regional term and keep the supported product argument and next step.
 Keep optional quotas, allowances, charges and overage terms out when they do not change the
 truth of the action or benefit you actually state. If mentioning an optional term would require
 a billing explanation, leave the term out unless the user asked for it or the promise depends on it.

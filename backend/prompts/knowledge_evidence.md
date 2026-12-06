@@ -73,6 +73,9 @@ cost the plan's price. If the page says “Pro $29/month, billed annually, inclu
 record that as a Pro offer with those terms; never “exports cost $29/month”. If different
 pages disagree, retain their distinct subjects/conditions/dates and note the conflict; do
 not silently select a current price. A retrieval date does not prove the terms are current.
+Keep published country, storefront, eligibility or variant restrictions with the
+offer term. A currency alone does not establish a country, and an English-language
+page does not establish worldwide pricing.
 Do not omit the base price of a named plan while extracting its included features. When
 the name is a heading above the amount, copy the contiguous Markdown block, including
 its original newlines and heading markers. Do not reconstruct “Plan: $29/month” when the

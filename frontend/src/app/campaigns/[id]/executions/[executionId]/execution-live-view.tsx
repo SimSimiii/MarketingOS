@@ -285,6 +285,7 @@ export function ExecutionLiveView({
           <AssetCard
             key={asset.id}
             asset={asset}
+            recipientPreview={!isLive && campaign?.intent?.objective === "acquisition" && !campaign.channel}
             // Only once the run is over: an edit made while the sequence pass
             // may still rework this email would be overwritten by it.
             executionId={isLive ? undefined : executionId}

@@ -28,3 +28,35 @@ export function splitEmail(content: string): EmailParts | null {
     body,
   };
 }
+
+export function emailDestination(body: string, expected?: string) {
+  const links = body.split("\n").flatMap((line) => {
+    const match = /^(.+?) → (https?:\/\/\S+)$/i.exec(line.trim());
+    if (!match) return [];
+    try {
+      const url = new URL(match[2]);
+      return url.username || url.password ? [] : [{ label: match[1], url: match[2] }];
+    } catch {
+      return [];
+    }
+  });
+  return links.find(({ url }) => url === expected) ?? (links.length === 1 ? links[0] : undefined);
+}
+
+export function reviewPassages(body: string, quotes: string[]) {
+  const passages: { text: string; claimIndex: number | null }[] = [];
+  const matches = quotes.flatMap((quote, claimIndex) => {
+    if (!quote || quote.includes("\n")) return [];
+    const start = body.indexOf(quote);
+    return start < 0 ? [] : [{ start, quote, claimIndex }];
+  }).sort((a, b) => a.start - b.start || b.quote.length - a.quote.length);
+  let end = 0;
+  for (const { start, quote, claimIndex } of matches) {
+    if (start < end) continue;
+    if (start > end) passages.push({ text: body.slice(end, start), claimIndex: null });
+    passages.push({ text: quote, claimIndex });
+    end = start + quote.length;
+  }
+  if (end < body.length) passages.push({ text: body.slice(end), claimIndex: null });
+  return passages;
+}

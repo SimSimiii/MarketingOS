@@ -100,7 +100,12 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl }: { brandId
             <p className="font-medium">{job.campaign_id ? "Your brief is ready to review" : running ? "Preparing your first email brief" : job.state === "failed" ? "Preparation stopped" : "No brief ready for this objective"}</p>
             {Boolean(activeSteps?.length) && <p className="sr-only">In progress: {activeSteps?.join(". ")}</p>}
             {job.audience && <p>{running && (job.audience_attempt ?? 0) > 1 ? "Checking another audience: " : ""}{job.audience}</p>}
-            {(!running || !steps) && <p className="text-muted-foreground">{statusText}</p>}
+            {productUrl && (
+              <p className="break-all text-xs text-muted-foreground">
+                Selected offer page: {productUrl}
+              </p>
+            )}
+            <p className="text-muted-foreground">{statusText}</p>
             {connectionLost && <p className="text-muted-foreground">Reconnecting. The checklist shows the last update.</p>}
           </div>
         )}

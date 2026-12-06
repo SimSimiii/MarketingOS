@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmailRevisionPanel } from "@/components/email-revision-panel";
+import { RecipientPreview } from "@/components/recipient-preview";
 import { SourceReviewDetails } from "@/components/source-review-details";
 import { cn } from "@/lib/utils";
 import { splitEmail } from "@/lib/email-parts";
@@ -34,10 +35,12 @@ export function AssetCard({
   asset,
   executionId,
   onAssetChange,
+  recipientPreview = false,
 }: {
   asset: GeneratedAsset;
   executionId?: string;
   onAssetChange?: (asset: GeneratedAsset) => void;
+  recipientPreview?: boolean;
 }) {
   const [adjusting, setAdjusting] = useState(false);
   const [copied, setCopied] = useState<View | null>(null);
@@ -68,7 +71,12 @@ export function AssetCard({
   const adjustable = Boolean(executionId) && asset.asset_type === "email";
   const review = asset.asset_metadata?.semantic_review as Pick<
     ApiSchemas["DraftReviewRead"], "approved" | "decision" | "sources"
-  > | undefined;
+  > & { display_decision?: ApiSchemas["GroundingDecision"] } | undefined;
+  const brief = asset.asset_metadata?.selected_brief as {
+    declared_sender?: string;
+    next_step_url?: string;
+    next_step_limit?: string;
+  } | undefined;
 
   return (
     <Card className="rise hover:ring-violet-400/25">
@@ -151,6 +159,13 @@ export function AssetCard({
         </div>
       </CardHeader>
       <CardContent>
+        {recipientPreview && parts && (
+          <div className="mb-4">
+            <RecipientPreview key={asset.content} parts={parts} sender={brief?.declared_sender}
+              destination={brief?.next_step_url} nextStep={brief?.next_step_limit}
+              review={review && { ...review, decision: review.display_decision ?? review.decision }} />
+          </div>
+        )}
         {view === "html" && html ? (
           /* `sandbox` with no allow-scripts: the document is ours and carries
            * no script, but it is rendered from model output and a preview

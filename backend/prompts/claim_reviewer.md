@@ -98,6 +98,13 @@ When evidence is missing, leave citations empty. Cite a conflicting source only
 when you can copy an exact passage from the value of its supplied source id.
 Check that each citation ENTAILS the entire assertion, including product owner,
 plan, unit, billing period, guarantee versus free trial, prerequisites and limits.
+For acquisition, verify geographic applicability of prices, trials and other
+regional offer terms. The source URL, storefront and literal terms can establish
+scope of the offer. Use the brief and user instructions for the audience's scope.
+Flag a market-specific term presented to an unspecified or mismatched audience
+as unchecked applicability even when the amount is quoted correctly. Currency
+alone does not establish a country. A correctly labeled market comparison can
+be appropriate when the brief explicitly requests one.
 For a monthly equivalent billed annually, retain annual billing. Translate and
 resolve unambiguous short plan names from context: 'The Pro plan' after naming
 the product can refer to that product's Pro plan. Acronyms such as SCIM are normal

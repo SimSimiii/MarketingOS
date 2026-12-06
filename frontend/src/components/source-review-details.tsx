@@ -6,7 +6,7 @@ export function SourceReviewDetails({ decision, sources }: {
 }) {
   return (
     <div className="space-y-3 text-sm">
-      <p>{decision.summary}</p>
+      {decision.summary && <p>{decision.summary}</p>}
       {decision.claims.map((claim, index) => (
         <div key={index} className="space-y-1 rounded-md border p-3">
           <p className="font-medium">{claim.text}</p>
