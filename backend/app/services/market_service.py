@@ -29,6 +29,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import Engine
@@ -36,11 +37,19 @@ from sqlmodel import Session
 
 from app.ai.base import AIProvider, ResearchTool
 from app.ai.model_router import ModelRouter
+from app.ai.models import ModelTier
 from app.ai.roles import ROLE_CATALOG, validate_overrides
 from app.core.config import PROMPTS_DIR, get_settings
 from app.knowledge.artifacts import KnowledgeArtifacts
+from app.knowledge.corpus import fold
 from app.knowledge.recovery import persist_recovered_material
 from app.knowledge.store import ArtifactScope, ArtifactStore
+from app.market.audience_discovery import (
+    has_invalidated_product_references,
+    product_fingerprint,
+    reassess_product_fit,
+)
+from app.market.audience_draft import AudienceDraftSuggestion
 from app.market.audience_research import (
     AudienceResearch,
     AudienceResearcher,
@@ -51,7 +60,6 @@ from app.market.audience_research import (
 from app.market.buyer_voice import default_collector
 from app.market.capabilities import (
     CapabilityProfileDraft,
-    CapabilityState,
     ProductCapabilityProfile,
     capability_ledger_fingerprint,
     derive_capability_profile,
@@ -114,11 +122,12 @@ from app.models.market import (
 )
 from app.models.product_offer import ProductOffer
 from app.repositories.knowledge_artifact_repository import KnowledgeArtifactRepository
+from app.repositories.knowledge_repository import KnowledgeDocumentRepository
 from app.runtime.events import EventBus
 from app.runtime.exceptions import CapabilityUnavailableError, ModelRuntimeError
 from app.runtime.model_session import ModelSession, RoleCall
 from app.runtime.prompt_engine import get_prompt_engine
-from app.runtime.work_limits import admitted_job
+from app.runtime.work_limits import WorkLimitError, admitted_job
 
 logger = logging.getLogger("marketingos.market")
 
@@ -176,6 +185,7 @@ class JobStatus:
         default_factory=dict,
     )
     audience_attempt: int = 0
+    audience_draft: AudienceDraftSuggestion | None = None
 
     def say(self, message: str) -> None:
         self.message = message
@@ -399,7 +409,9 @@ class MarketService:
         artifacts = self.artifacts_for(brand_id)
         if knowledge is None or artifacts is None:
             raise MarketError("Compile Product Knowledge before editing product capabilities.")
-        previous = self._store.latest_capability_profile_row(brand_id)
+        previous = self._store.latest_capability_profile(brand_id)
+        existing = {item.id: item for item in previous[1].capabilities if item.id.startswith("fact_")} if previous else {}
+        untouched = {item.id: item for item in draft.capabilities if existing.get(item.id) == item}
         profile = normalize_capability_profile(
             draft.model_copy(update={"capabilities": [
                 item.model_copy(update={"origin": "maintained"}) for item in draft.capabilities
@@ -407,9 +419,12 @@ class MarketService:
             ledger=artifacts.evidence,
             knowledge_id=knowledge.id,
             knowledge_version=knowledge.version,
-            version=(previous.version + 1) if previous else 1,
+            version=(previous[0].version + 1) if previous else 1,
             company_name=artifacts.business.company_name,
         )
+        # A profile edit can round-trip unchanged evidence-derived entries. Their
+        # historical bindings were already validated against this ledger.
+        profile.capabilities = [untouched.get(item.id, item) for item in profile.capabilities]
         return self._store.save_capability_profile(brand_id, profile)
 
     def ensure_capability_profile(
@@ -432,7 +447,8 @@ class MarketService:
             artifacts.evidence,
             knowledge_id=knowledge.id,
             knowledge_version=knowledge.version,
-            previous=previous[1] if previous is not None else None,
+            previous=ProductCapabilityProfile.model_validate(previous[0].payload) if previous is not None else None,
+            historical_ledgers=self._store.historical_capability_evidence(brand_id),
             company_name=artifacts.business.company_name,
         )
         row = self._store.save_capability_profile(brand_id, profile)
@@ -455,8 +471,7 @@ class MarketService:
 
         row, dossier = latest
         stale: list[str] = []
-        from app.market.relevance import INTERPRETATION_VERSION
-        if dossier.interpretation_version != INTERPRETATION_VERSION:
+        if not dossier.uses_current_interpretation():
             stale.append("interpretation_changed")
         if (
             knowledge is None
@@ -534,7 +549,7 @@ class MarketService:
         found = demand.named(name) if demand is not None else None
         if demand is None or found is None:
             raise MarketError(f"No audience called '{name}' is on this brand's map.")
-        return found, demand.admission_for(found)
+        return found, demand.research_admission_for(found)
 
     def add_user_audience(
         self, brand_id: UUID, draft: AudienceSegment
@@ -621,7 +636,7 @@ class MarketService:
     @admitted_job
     def launch_first_campaign(
         self, brand: Brand, provider: AIProvider, engine: Engine, objective: str,
-        offer_page_url: str | None = None,
+        offer_page_url: str | None = None, sender_name: str = "",
     ) -> JobStatus:
         from app.services.first_campaign import prepare_first_campaign
         from app.services.knowledge_compilation import job_for as compilation_for
@@ -634,7 +649,7 @@ class MarketService:
                            objective=objective)
         status.say("Preparing your first campaign")
         _jobs[brand.id] = status
-        _spawn(prepare_first_campaign(brand.id, provider, engine, status, objective, offer_page_url))
+        _spawn(prepare_first_campaign(brand.id, provider, engine, status, objective, offer_page_url, sender_name))
         return status
 
     @admitted_job
@@ -680,7 +695,8 @@ class MarketService:
         self._require_idle(brand.id)
         self._require_knowledge(brand.id)
         overrides = validate_overrides({"audience_cartographer": model} if model else None)
-        _require_search(provider, "audience_cartographer", overrides=overrides)
+        if options is None or options.mode != "reassess":
+            _require_search(provider, "audience_cartographer", overrides=overrides)
         status = JobStatus(kind="audience", brand_id=brand.id, brand_name=brand.name)
         status.say("Working out who would actually buy this")
         _jobs[brand.id] = status
@@ -744,6 +760,17 @@ class MarketService:
         return status
 
     @admitted_job
+    def launch_audience_draft(
+        self, brand: Brand, provider: AIProvider, engine: Engine, *, description: str,
+    ) -> JobStatus:
+        self._require_idle(brand.id)
+        status = JobStatus(kind="audience_draft", brand_id=brand.id, brand_name=brand.name)
+        status.say("Drafting an audience from your description")
+        _jobs[brand.id] = status
+        _spawn(_run_audience_draft(provider, brand.id, status, description))
+        return status
+
+    @admitted_job
     def launch_audience_research(
         self,
         brand: Brand,
@@ -762,7 +789,7 @@ class MarketService:
                 f"No segment called '{segment}' is on this brand's current audience map. "
                 "Map the audience first, then pick one of the segments it found."
             )
-        admission = demand.admission_for(found)
+        admission = demand.research_admission_for(found)
         if not admission.researchable:
             raise MarketError(
                 f"'{found.name}' did not pass audience research admission. "
@@ -803,6 +830,8 @@ class MarketService:
         self._require_idle(brand.id)
         validate_overrides({"relevance_analyst": model} if model else None)
         inputs = self._relevance_inputs(brand.id, segment)
+        if self._invalidated_product_map(brand.id, segment, inputs.capability_profile) is not None:
+            force = True
         product_gaps: list[str] = []
         if verify_product_gaps:
             if self._session.get(ProductOffer, brand.id):
@@ -847,8 +876,7 @@ class MarketService:
         if exact is not None and not force:
             # An unreadable row is not a reusable success receipt.
             try:
-                from app.market.relevance import INTERPRETATION_VERSION
-                if RelevanceDossier.model_validate(exact.payload).interpretation_version != INTERPRETATION_VERSION:
+                if not RelevanceDossier.model_validate(exact.payload).uses_current_interpretation():
                     exact = None
             except ValueError:
                 exact = None
@@ -900,6 +928,21 @@ class MarketService:
                 "This brand's knowledge has not been compiled yet. Add its website or a "
                 "document and run a campaign once, so there is something to position."
             )
+
+    def _invalidated_product_map(
+        self, brand_id: UUID, audience: str, profile: ProductCapabilityProfile,
+    ) -> DemandMap | None:
+        previous = self._store.compiled_map(brand_id)
+        if previous is None:
+            return None
+        fingerprint = product_fingerprint(profile)
+        if fingerprint in (previous.product_fingerprint, previous.product_fit_reassessments.get(fold(audience))):
+            return None
+        selected = previous.named(audience)
+        if (selected is None or self._store.user_audience(brand_id, audience) is not None
+                or not has_invalidated_product_references(selected, profile)):
+            return None
+        return previous
 
     def _relevance_inputs(self, brand_id: UUID, audience: str) -> _RelevanceInputs:
         knowledge = KnowledgeArtifactRepository(self._session).latest_for_brand(brand_id)
@@ -1138,7 +1181,7 @@ async def _run_audience_map(
                 progress=status.say,
                 **({"compact": True, "limit": 3} if compact else {}),
             )
-            service.store.save_map(brand_id, demand)
+            service.store.save_map(brand_id, demand, preserve_research=demand.options.mode == "reassess")
 
             status.state = "done"
             status.found = len(demand.segments)
@@ -1250,6 +1293,42 @@ async def _run_prospects(
             status.finished_at = datetime.now(UTC)
 
 
+async def _run_audience_draft(
+    provider: AIProvider, brand_id: UUID, status: JobStatus, description: str,
+) -> None:
+    try:
+        status.audience_draft = await _session_for(provider, brand_id, status, compact=True).structured(
+            role="audience_cartographer", tier=ModelTier.FAST, template="audience_draft",
+            variables={"description": description}, task="Propose an editable audience.",
+            schema=AudienceDraftSuggestion, max_turns=1,
+        )
+        status.state = "done"
+        status.summary = "Audience draft ready to review."
+        status.say(status.summary)
+    except (ModelRuntimeError, CapabilityUnavailableError, WorkLimitError) as exc:
+        status.state = "failed"
+        status.error = str(exc) if isinstance(exc, WorkLimitError) else (
+            "The suggested audience could not be prepared. Edit the fields directly or try again."
+        )
+        status.say(status.error)
+    finally:
+        status.finished_at = datetime.now(UTC)
+
+
+def _service_area_context(session: Session, brand_id: UUID) -> str:
+    """Named territories from an already captured service-area page are search hints."""
+    for doc in KnowledgeDocumentRepository(session).list_for_brand(brand_id, limit=30):
+        if not doc.source_url or not doc.content:
+            continue
+        try:
+            path = urlsplit(doc.source_url).path.lower().rstrip("/")
+        except ValueError:
+            continue
+        if path.endswith(("/service-area", "/service-areas", "/delivery-areas")):
+            return doc.content[:2400]
+    return ""
+
+
 async def _run_audience_research(
     brand_id: UUID,
     provider: AIProvider,
@@ -1270,7 +1349,8 @@ async def _run_audience_research(
                     "This brand's audience map changed while research was starting. "
                     "Choose the audience again."
                 )
-            admission = demand.admission_for(found, allow_topic_research=compact)
+            manual = found.added_by == "user"
+            admission = demand.admission_for(found, allow_topic_research=compact or manual)
             research = research_from_map(found, demand.source_cache) if compact else None
             if not admission.researchable and research is None:
                 raise MarketError(
@@ -1282,10 +1362,12 @@ async def _run_audience_research(
             else:
                 research = await AudienceResearcher(
                     _session_for(provider, brand_id, status,
-                                 overrides={"audience_researcher": model} if model else None, compact=compact),
-                    **({"fetcher": FixedURLFetcher(max_urls=4)} if compact else {}),
-                    collector=default_collector(),
-                ).research(found, on_progress=status.say, **({"compact": True} if compact else {}))
+                                 overrides={"audience_researcher": model} if model else None,
+                                 compact=compact or manual),
+                    **({"fetcher": FixedURLFetcher(max_urls=4)} if compact or manual else {}),
+                    collector=None if manual else default_collector(),
+                    **({"focused": True, "service_area": _service_area_context(session, brand_id)} if manual else {}),
+                ).research(found, on_progress=status.say, **({"compact": True} if compact or manual else {}))
             row = store.save_research(brand_id, research, store.latest_map_row(brand_id))
             status.state = "done"
             status.found = len(research.problems) + len(research.buyer_phrases)
@@ -1326,15 +1408,18 @@ async def _run_relevance_dossier(
     expected_knowledge_id: UUID | None = None,
     compact: bool = False,
     draft_request: str = "",
+    model_overrides: dict[str, str] | None = None,
 ) -> None:
     with Session(engine) as session:
         service = MarketService(session)
         try:
             inputs = service._relevance_inputs(brand_id, segment)
             recovered_ids: list[str] = []
-            overrides = {"relevance_analyst": model} if model else None
-            if model and product_gaps:
-                overrides["material_researcher"] = model
+            overrides = dict(model_overrides or {})
+            if model:
+                overrides["relevance_analyst"] = model
+                if product_gaps:
+                    overrides["material_researcher"] = model
             role_session = _session_for(provider, brand_id, status, overrides=overrides, compact=compact)
             if product_gaps:
                 if expected_knowledge_id != inputs.knowledge_row.id:
@@ -1369,17 +1454,25 @@ async def _run_relevance_dossier(
                 recovered_ids = [entry.id for entry in recovery.evidence]
                 status.say(f"Verified {len(recovered_ids)} fact(s); Knowledge v{stored.version} saved. Checking current product fit.")
                 inputs = service._relevance_inputs(brand_id, segment)
-                if any((item := inputs.capability_profile.capability(capability_id)) is None
-                       or item.state is not CapabilityState.VERIFIED
-                       for capability_id in inputs.research.definition.required_product_capabilities):
-                    status.state = "done"
-                    status.summary = f"Knowledge v{stored.version} saved. Recheck product fit for the same audience before rebuilding its dossier."
-                    status.say(status.summary)
-                    return
+            previous_map = service._invalidated_product_map(brand_id, segment, inputs.capability_profile)
+            if previous_map is not None:
+                demand = await reassess_product_fit(
+                    role_session, previous_map, inputs.capability_profile, progress=status.say, audience=segment,
+                )
+                latest = KnowledgeArtifactRepository(session).latest_for_brand(brand_id)
+                if latest is None or latest.id != inputs.knowledge_row.id:
+                    raise MarketError("Knowledge changed during product-fit reassessment. Rebuild the dossier to continue.")
+                service.store.save_map(brand_id, demand, preserve_research=True)
+                inputs = service._relevance_inputs(brand_id, segment)
             status.say("Reading selected source-backed evidence and the current Positioning Map")
-            audience_scope = {}
-            if compact and (demand := service.demand(brand_id)) and (selected := demand.named(segment)):
-                audience_scope = selected.model_dump(include={"organization", "workflow", "need"})
+            demand = service.demand(brand_id)
+            selected = demand.named(segment) if demand else None
+            audience_scope = None
+            if selected and (compact or selected.added_by == "user"):
+                fields = {"organization", "workflow", "need"}
+                if selected.added_by == "user":
+                    fields.add("trigger")
+                audience_scope = selected.model_dump(include=fields)
             dossier = await RelevanceAnalyst(role_session).analyse(
                 artifacts=inputs.artifacts,
                 knowledge_id=inputs.knowledge_row.id,
@@ -1396,7 +1489,8 @@ async def _run_relevance_dossier(
                 company_qualifications=inputs.company_qualifications,
                 qualification_fingerprint=inputs.qualification_fingerprint,
                 preferred_evidence_ids=recovered_ids,
-                **({"compact": True, "audience_scope": audience_scope} if compact else {}),
+                **({"compact": True} if compact else {}),
+                **({"audience_scope": audience_scope} if audience_scope else {}),
                 draft_request=draft_request,
             )
             if product_gaps:

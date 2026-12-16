@@ -54,7 +54,7 @@ def list_campaigns(
         read = CampaignRead.model_validate(campaign)
         run = latest.get(campaign.id)
         if run is not None:
-            read.last_run_status, read.last_run_at, read.last_run_needs_review = run
+            read.last_run_status, read.last_run_at, read.last_run_needs_review, read.last_run_delivered_emails = run
         campaigns.append(read)
     return campaigns
 
@@ -191,7 +191,8 @@ async def start_campaign(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This feature is unavailable.")
     try:
         execution = await service.start_execution(
-            campaign, generate_anyway=data.generate_anyway if data else False
+            campaign, generate_anyway=data.generate_anyway if data else False,
+            acquisition_argument_id=data.acquisition_argument_id if data else None,
         )
     except CampaignAlreadyRunningError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
@@ -235,7 +236,8 @@ async def restart_campaign(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This feature is unavailable.")
     try:
         execution = await service.restart_execution(
-            campaign, generate_anyway=data.generate_anyway if data else False
+            campaign, generate_anyway=data.generate_anyway if data else False,
+            acquisition_argument_id=data.acquisition_argument_id if data else None,
         )
     except NoExecutionToRestartError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc

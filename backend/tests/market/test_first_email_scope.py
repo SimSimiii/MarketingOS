@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from app.knowledge.artifacts import KnowledgeArtifacts
-from app.knowledge.ledger import EvidenceContext
+from app.knowledge.ledger import Evidence, EvidenceContext, EvidenceKind, EvidenceLedger
 from app.market.capabilities import derive_capability_profile
 from app.market.relevance import (
     CampaignReadiness,
@@ -125,6 +125,17 @@ def test_first_email_scope_does_not_upgrade_the_complete_audience_or_another_req
     assert recommendation_for_request(restored, REQUEST).readiness is CampaignReadiness.GO_NARROW
 
 
+def test_previous_interpretation_only_refreshes_unapproved_first_email_scopes():
+    approved = scoped_dossier()
+    approved.interpretation_version = 32
+    assert approved.uses_current_interpretation()
+    blocked = scoped_dossier(unmet=True)
+    blocked.interpretation_version = 32
+    assert not blocked.uses_current_interpretation()
+    blocked.first_email_scope = None
+    assert blocked.uses_current_interpretation()
+
+
 @pytest.mark.parametrize("options", [
     {"refs": ["invented"]}, {"refs": ["E2", "invented"]},
     {"refs": ["E1"]}, {"withheld": True}, {"unmet": True}, {"request": ""},
@@ -158,6 +169,92 @@ def test_generic_workflow_does_not_license_an_email_with_a_decisive_audience_gap
     dossier = scoped_dossier(audience_question=question)
     assert dossier.first_email_scope.audience_decision_question == question
     assert recommendation_for_request(dossier, REQUEST).readiness is CampaignReadiness.DISCOVERY_ONLY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", [
+    "publish_and_share", "pricing_feature", "unverified_pricing_feature",
+    "custom_domain_required", "unverified_destination",
+])
+async def test_partial_registration_scope_gets_one_closed_review(case):
+    pricing = "https://forms.example/pricing"
+    evidence = EvidenceLedger(entries=[
+        Evidence(
+            id="E24", kind=EvidenceKind.FEATURE,
+            claim="Generate a QR code after publishing a form.",
+            verbatim="After publishing your form, click Share, then click the QR code icon.",
+            source="https://forms.example/help/qr",
+            context=EvidenceContext(source_kind="official_documentation", claim_scope="capability"),
+        ),
+        Evidence(
+            id="E1", kind=EvidenceKind.PRICE, claim="Free plan with 1,000 responses per month.",
+            verbatim="Free forever. 1,000 responses/month.", source=pricing,
+            context=EvidenceContext(source_kind="vendor_statement", claim_scope="offer",
+                                    verification="source_metadata_changed_review_required"),
+            source_references=[{"source": pricing, "source_type": "website"}],
+        ),
+    ])
+    if case in {"pricing_feature", "unverified_pricing_feature"}:
+        anchor = evidence.entries[1]
+        anchor.kind = EvidenceKind.FEATURE
+        anchor.claim = "Publish forms on the free plan."
+        anchor.verbatim = "Free plan: publish a form."
+        anchor.context.claim_scope = "capability"
+        if case == "unverified_pricing_feature":
+            anchor.source_references = []
+    profile = derive_capability_profile(evidence, knowledge_id=uuid4(), knowledge_version=1)
+    request = "Write one email about publishing an event registration form and sharing its QR code."
+    if case == "custom_domain_required":
+        request += " The form must be on the organizer's own domain on the free plan."
+    audience = research().model_copy(update={"audience_name": "Event organizers managing registrations"})
+    scope = FirstEmailScope(
+        status="partial", workflow="Publish a registration form and share its QR code.",
+        evidence_ids=["E24", "E1"], audience_decision_question="How fast can AI build the form?",
+    )
+    proposal = RelevanceProposal(
+        defining_need_fit=DefiningNeedFit(
+            status="partial", evidence_ids=["E24"],
+            caveat="The buyer also wants automatic response routing, which is not established.",
+        ),
+        problem_fits=[ProblemFitProposal(problem_id="P1", verdict=FitVerdict.UNSUPPORTED)],
+        first_email_scope=scope,
+    )
+    reviewed = scope.model_copy(update={
+        "status": "addressed",
+        "audience_decision_question": "",
+        "product_page_url": pricing if case != "unverified_destination" else "https://other.example/pricing",
+        "setup_conditions": ["Publish the form before generating the QR code."],
+        "excluded_promises": ["Free QR access, AI-assisted building and response routing."],
+    })
+    if case == "custom_domain_required":
+        reviewed = reviewed.model_copy(update={
+            "status": "partial", "unmet_user_requirements": ["Free custom-domain hosting."],
+        })
+    provider = RoleScriptedProvider()
+    provider.push("relevance_dossier", proposal.model_dump_json())
+    provider.push("first_email_scope_review", reviewed.model_dump_json())
+    dossier = await RelevanceAnalyst(make_session(provider)).analyse(
+        artifacts=KnowledgeArtifacts(evidence=evidence),
+        knowledge_id=profile.knowledge_id, knowledge_version=1,
+        research=audience, research_id=uuid4(), research_version=1,
+        positioning=positioning(), market_scan_id=uuid4(), market_scan_version=1,
+        capability_profile=profile, compact=True, draft_request=request,
+    )
+    assert len(provider.requests_for("relevance_analyst")) == 2
+    assert dossier.defining_need_fit.status == "partial"
+    assert dossier.problem_fits[0].verdict == FitVerdict.UNSUPPORTED
+    assert dossier.recommendation.readiness is CampaignReadiness.DISCOVERY_ONLY
+    recommendation = recommendation_for_request(dossier, request)
+    if case in {"publish_and_share", "pricing_feature"}:
+        assert recommendation.readiness is CampaignReadiness.GO_NARROW
+        assert dossier.first_email_scope.product_page_url == pricing
+        assert dossier.first_email_scope.setup_conditions == reviewed.setup_conditions
+        assert recommendation_for_request(dossier, REQUEST).readiness is CampaignReadiness.DISCOVERY_ONLY
+    else:
+        assert recommendation.readiness is CampaignReadiness.DISCOVERY_ONLY
+        assert not dossier.first_email_scope.product_page_url
+        if case == "custom_domain_required":
+            assert recommendation.reasons == ["Free custom-domain hosting."]
 
 
 @pytest.mark.asyncio

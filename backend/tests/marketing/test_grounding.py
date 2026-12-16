@@ -50,6 +50,37 @@ async def test_affiliate_identity_supplied_in_the_brief_needs_no_product_citatio
     assert not (await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())).passed
 
 
+@pytest.mark.asyncio
+async def test_reply_review_distinguishes_a_regular_signoff_from_an_explicit_signature_instruction(provider):
+    reviewer, email, brief, artifacts = inputs(provider)
+    email.call_to_action = "How do you check your release notes?"
+    email.sign_off = "- Notewright"
+    email.postscript = ""
+    brief.own_offer_acquisition = True
+    brief.destination_kind = "reply"
+    brief.declared_sender = email.sign_off
+    brief.user_request = "End with one question the reader can reply to."
+    accepted = {"verdict": "supported", "summary": "The signature follows the reply question.",
+                "claims": [], "findings": []}
+    rejected = {
+        "verdict": "revise", "summary": "The explicit signature instruction was missed.", "claims": [],
+        "findings": [{"text": email.sign_off, "kind": "instruction",
+                      "explanation": "The user asked to omit the signature."}],
+    }
+    provider.push("claim_reviewer", json.dumps(accepted), json.dumps(rejected))
+
+    report = await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())
+    assert report.passed
+    brief.user_request += " Omit the signature."
+    report = await reviewer.review(email=email, brief=brief, artifacts=artifacts, hints=GateReport())
+    assert report.blocking
+    [usual, explicit] = provider.requests_for("claim_reviewer")
+    assert f"{email.call_to_action}\n\n{email.sign_off}" in usual.system_prompt
+    assert "must not trigger an instruction finding" in usual.system_prompt
+    assert "explicit user instruction about the signature itself" in explicit.system_prompt
+    assert "Omit the signature." in explicit.system_prompt
+
+
 def test_affiliate_review_prioritizes_offer_page_quotes_within_its_budget(monkeypatch):
     artifacts = artifacts_fixture()
     email = parse_email(email_draft(), 1)
@@ -97,6 +128,32 @@ def test_destination_proof_requires_a_literal_link_to_the_selected_origin(destin
         "cta:0": f"Source page: {origin}\nResolved link: {origin}download\n"
                  "Literal link: [Download for Mac](/download)",
     }
+
+
+@pytest.mark.parametrize("use_guide_as_destination", [True, False])
+def test_acquisition_review_retains_source_opening_beyond_the_first_section(use_guide_as_destination):
+    artifacts = artifacts_fixture()
+    guide = "https://product.example/help/update-record"
+    pricing = "https://product.example/pricing"
+    warning = "Anyone with the update link can see fields that are not on the form."
+    artifacts.evidence.entries[0].source = guide
+    brief = EmailBrief(
+        position=1, own_offer_acquisition=True, evidence_ids=["E1"],
+        next_step_url=guide if use_guide_as_destination else pricing,
+    )
+    corpus = SourceCorpus.from_documents([
+        Document(id="guide", title="Update records", source=guide,
+                 content=f"# Tutorial\nWatch the setup video.\n\n## Before sharing\n{warning}"),
+        Document(id="prices", title="Pricing", source=pricing, content="Compare subscription plans."),
+    ])
+    assert warning not in corpus.chunks[0].content
+
+    _, sources = _review_material(parse_email(email_draft(), 1), brief, artifacts, corpus)
+
+    key = "cta:0" if use_guide_as_destination else "proposition:context:0"
+    assert warning in sources[key]
+    brief.forbidden_evidence_ids = ["E1"]
+    assert "proposition:context:0" not in proposition_source_excerpts(brief, artifacts, corpus)
 
 
 @pytest.mark.asyncio

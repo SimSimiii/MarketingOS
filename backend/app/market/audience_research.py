@@ -142,6 +142,24 @@ class SourcedObservation(BaseModel):
     inference_basis: str = ""
 
 
+class ProblemImportanceKind(StrEnum):
+    IMPACT = "impact"
+    RECURRENCE = "recurrence"
+    URGENCY = "urgency"
+    SEEKING_SOLUTION = "seeking_solution"
+
+
+class ProblemImportanceSignal(BaseModel):
+    kind: ProblemImportanceKind
+    observation: str
+    evidence: EvidenceReference
+
+
+class ReportedMethod(BaseModel):
+    use: EvidenceReference
+    advantage: EvidenceReference | None = None
+
+
 class AudienceProblem(BaseModel):
     id: str = ""
     statement: str
@@ -152,6 +170,8 @@ class AudienceProblem(BaseModel):
     cost_evidence: EvidenceReference | None = None
     source_count: int = 0
     review_notes: list[str] = Field(default_factory=list)
+    importance_signals: list[ProblemImportanceSignal] = Field(default_factory=list)
+    current_method: ReportedMethod | None = None
 
 
 class BuyerPhrase(BaseModel):
@@ -415,12 +435,15 @@ class AudienceResearcher:
     def __init__(
         self, session: ModelSession, fetcher: FixedURLFetcher | None = None,
         collector: "BuyerVoiceCollector | None" = None,
+        *, focused: bool = False, service_area: str = "",
     ) -> None:
         self._session = session
         self._fetcher = fetcher or FixedURLFetcher()
         # Optional on purpose: without one the pass is exactly the located
         # URLs, which is what every scripted test of this class exercises.
         self._collector = collector
+        self._focused = focused
+        self._service_area = service_area
         self._queries: list[str] = []
 
     async def research(
@@ -436,7 +459,7 @@ class AudienceResearcher:
         located = await self.locate(segment, **({"compact": True} if compact else {}))
         queries = self._queries
         progress(f"Fetching up to {min(len(located), 4 if compact else MAX_ATTEMPTED_URLS)} exact source URLs")
-        fetched = await self._fetcher.fetch(located)
+        fetched = await self._fetch_sources(located)
         _report_fetch_failures(fetched.failures, progress)
         if self._collector is not None and queries:
             progress("Searching " + ", ".join(self._collector.venue_names) + " for firsthand threads")
@@ -460,10 +483,10 @@ class AudienceResearcher:
             progress("No readable sources; searching once for public alternatives on other hosts")
             alternatives = await self.locate(segment, unavailable_hosts=unavailable,
                                              **({"compact": True} if compact else {}))
-            recovered = await self._fetcher.fetch(alternatives)
+            recovered = await self._fetch_sources(alternatives)
             _report_fetch_failures(recovered.failures, progress)
             fetched = FetchResult(sources=recovered.sources, failures=[*fetched.failures, *recovered.failures])
-        if not fetched.sources:
+        if not fetched.sources and not self._focused:
             detail = f" ({len(fetched.failures)} URL(s) failed)" if fetched.failures else ""
             raise AudienceResearchError(
                 "None of the located audience sources returned useful readable text" + detail
@@ -472,13 +495,26 @@ class AudienceResearcher:
             f"Synthesising from {len(fetched.sources)} fetched source(s); "
             f"{len(fetched.failures)} fetch(es) failed"
         )
-        draft, references = await self.synthesise(segment, fetched.sources,
-                                                  **({"compact": True} if compact else {}))
+        draft, references = (_ResearchDraft(), [])
+        if fetched.sources:
+            draft, references = await self.synthesise(segment, fetched.sources,
+                                                      **({"compact": True} if compact else {}))
         verified = verify_research(segment, draft, fetched.sources, references)
+        if self._focused and verified.situation is None:
+            # A literal quote can describe a neighboring problem. Without a
+            # source-backed match on the situation itself, keep the source
+            # receipts for review and leave the audience hypothesis unverified.
+            scoped_out = verified
+            verified = verify_research(segment, _ResearchDraft(), fetched.sources, references)
+            verified.dropped_claims = scoped_out.dropped_claims + len(scoped_out.problems)
         if not any((verified.situation, verified.incumbent_behaviour, verified.sophistication_basis,
                     verified.problems, verified.buyer_phrases, verified.triggers,
                     verified.desired_outcomes, verified.signals, verified.where)):
-            raise AudienceResearchError("The readable sources produced no verified audience observations; no research was saved")
+            if not self._focused:
+                raise AudienceResearchError("The readable sources produced no verified audience observations; no research was saved")
+            verified.interpretation_warnings.append(
+                "No verified observations matched this audience. Use the description as a hypothesis; local demand and reach are unverified."
+            )
         if fetched.failures:
             verified.interpretation_warnings.append(
                 f"Source coverage is partial: {len(fetched.sources)} readable page(s), "
@@ -491,6 +527,19 @@ class AudienceResearcher:
         )
         return verified
 
+    async def _fetch_sources(self, located: Sequence[LocatedSource]) -> FetchResult:
+        fetched = await self._fetcher.fetch(located)
+        if not self._focused:
+            return fetched
+        matching = []
+        failures = list(fetched.failures)
+        for source in fetched.sources:
+            if urlsplit(source.requested_url).path.strip("/") and not urlsplit(source.final_url).path.strip("/"):
+                failures.append(FetchFailure(url=source.requested_url, error="The source redirected to a homepage."))
+            else:
+                matching.append(source)
+        return FetchResult(sources=matching, failures=failures)
+
     async def locate(
         self, segment: AudienceSegment, *, unavailable_hosts: set[str] | None = None,
         compact: bool = False,
@@ -499,7 +548,10 @@ class AudienceResearcher:
             role=ROLE_ID,
             tier=ModelTier.BALANCED,
             template="audience_research_locator",
-            variables={"candidate": _candidate_context(segment), "limit": 4 if compact else MAX_ATTEMPTED_URLS},
+            variables={
+                "candidate": _candidate_context(segment), "limit": 4 if compact else MAX_ATTEMPTED_URLS,
+                "focused": self._focused, "service_area": self._service_area,
+            },
             task=(
                 "Search the web now and return exact public URLs where this audience speaks "
                 "or leaves observable behavioural evidence. Locate sources only; do not "
@@ -540,7 +592,8 @@ class AudienceResearcher:
             role=ROLE_ID,
             tier=ModelTier.BALANCED,
             template="audience_research_synthesis",
-            variables={"candidate": _candidate_context(segment), "corpus": corpus},
+            variables={"candidate": _candidate_context(segment), "corpus": corpus,
+                       "focused": self._focused, "service_area": self._service_area},
             task=(
                 "Using only the fetched corpus above, describe what is true about this "
                 "audience independently of any product. Cite a source id and verbatim quote "
@@ -774,6 +827,30 @@ def verify_research(
         domains = {
             _normalized_domain(by_id[item.source_id][0].final_url) for item in tier_one
         }
+        buyer_sources = {item.source_id for item in tier_one}
+        importance: dict[ProblemImportanceKind, ProblemImportanceSignal] = {}
+        for signal in proposed.importance_signals:
+            if signal.kind in importance:
+                continue
+            verified, _ = evidence([signal.evidence])
+            if (not signal.observation.strip() or not verified or verified[0].source_id not in buyer_sources
+                    or not _numbers_supported(signal.observation, verified)
+                    or interpretation_reversal(signal.observation, verified)):
+                dropped += 1
+                continue
+            importance[signal.kind] = signal.model_copy(update={"evidence": verified[0]})
+        current_method = None
+        if method := proposed.current_method:
+            use, _ = evidence([method.use])
+            if use and use[0].source_id in buyer_sources and len(use[0].quote) <= 600:
+                advantage, _ = evidence([method.advantage] if method.advantage else [])
+                if advantage and (advantage[0].source_id != use[0].source_id or len(advantage[0].quote) > 600):
+                    advantage = []
+                if method.advantage and not advantage:
+                    dropped += 1
+                current_method = ReportedMethod(use=use[0], advantage=advantage[0] if advantage else None)
+            else:
+                dropped += 1
         problems.append(
             proposed.model_copy(
                 update={
@@ -783,6 +860,8 @@ def verify_research(
                     "corroboration": len(domains),
                     "cost": cost,
                     "cost_evidence": cost_evidence,
+                    "importance_signals": list(importance.values()),
+                    "current_method": current_method,
                 }
             )
         )

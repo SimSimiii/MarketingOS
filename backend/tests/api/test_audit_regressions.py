@@ -170,7 +170,8 @@ def test_expired_prices_block_new_purchases_but_keep_credit_reads_available(clie
     assert "pricing review" in response.json()["detail"]
 
 
-def test_reserve_release_is_idempotent(engine):
+@pytest.mark.parametrize("model", ["gpt-5.6-sol", "gpt-6.2-sol", "gpt-6.1-terra"])
+def test_reserve_release_is_idempotent(engine, model):
     from app.ai.base import AIRequest
     from app.services.credit_meter import CreditMeter
 
@@ -181,7 +182,7 @@ def test_reserve_release_is_idempotent(engine):
         db.commit()
         refund(db, user_id, 1000, "release:initial")
     meter = CreditMeter(f"vision:{user_id}", engine)
-    hold = meter.reserve(AIRequest(model="gpt-5.6-sol"))
+    hold = meter.reserve(AIRequest(model=model))
     meter.release_unsent(hold)
     meter.release_unsent(hold)
     with Session(engine) as db:

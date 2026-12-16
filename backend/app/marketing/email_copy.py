@@ -509,12 +509,15 @@ def render_email(email: Email, *, include_eyebrow: bool = False, cta_url: str = 
         if include_eyebrow and email.eyebrow.strip():
             blocks.extend([strip_markup(email.eyebrow).strip(), ""])
         blocks.extend([strip_markup(email.headline).strip(), ""])
+    action = strip_markup(email.call_to_action)
+    if action and cta_url:
+        action = f"{action} → {cta_url}"
     blocks += [
         strip_markup(email.greeting),
         "",
         strip_markup(email.body).strip(),
         "",
-        f"{strip_markup(email.call_to_action)} → {cta_url}".rstrip(),
+        action,
     ]
     if email.sign_off.strip():
         blocks.extend(["", strip_markup(email.sign_off)])

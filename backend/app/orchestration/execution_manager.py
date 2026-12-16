@@ -24,6 +24,7 @@ def launch(
     *,
     recommendation_snapshot: dict | None = None,
     generated_despite_recommendation: bool = False,
+    resume_from: dict | None = None,
 ) -> CampaignExecution:
     """Create the execution row synchronously (so the caller has an id to
     return immediately) and hand the actual multi-minute run off to a
@@ -47,7 +48,7 @@ def launch(
         )
 
     cancel_token = CancellationToken()
-    task = create_job_task(_run(execution.id, campaign.id, ai_provider, engine, cancel_token))
+    task = create_job_task(_run(execution.id, campaign.id, ai_provider, engine, cancel_token, resume_from))
     registry.register(execution.id, campaign.id, task, cancel_token)
     return execution
 
@@ -58,6 +59,7 @@ async def _run(
     ai_provider: AIProvider,
     engine: Engine,
     cancel_token: CancellationToken,
+    resume_from: dict | None,
 ) -> None:
     with Session(engine) as session:
         campaign = session.get(Campaign, campaign_id)
@@ -67,7 +69,7 @@ async def _run(
             return
         orchestrator = CampaignOrchestrator(session, ai_provider)
         try:
-            await orchestrator.execute(campaign, execution, cancel_token=cancel_token)
+            await orchestrator.execute(campaign, execution, cancel_token=cancel_token, resume_from=resume_from)
         except Exception:
             logger.exception("execution_manager: background campaign run crashed")
             execution.status = ExecutionStatus.FAILED

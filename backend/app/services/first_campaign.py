@@ -12,17 +12,29 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.ai.base import AIProvider
+from app.ai.roles import validate_overrides
 from app.auth.principal import Principal
+from app.core.config import get_settings
 from app.ingestion.documents import SourceType
 from app.ingestion.exceptions import IngestionError
+from app.knowledge.artifacts import Grounding
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
-from app.market.audience_research import research_from_map
+from app.market.audience_research import AudienceResearch, SourceTier, research_from_map
+from app.market.claims import overlap, significant_words
 from app.market.demand import AudienceSegment
-from app.market.relevance import CampaignReadiness, recommendation_for_request
+from app.market.relevance import (
+    CampaignReadiness,
+    CampaignRecommendation,
+    FitVerdict,
+    RelevanceDossier,
+    RelevanceStatus,
+    recommendation_for_request,
+)
 from app.marketing.intent import CampaignIntent
 from app.models.brand import Brand
 from app.models.product_offer import ProductOffer
 from app.models.user import User
+from app.repositories.campaign_repository import CampaignRepository
 from app.runtime.model_session import RoleCall
 from app.schemas.campaign import CampaignCreateRequest
 from app.services.campaign_service import CampaignService
@@ -45,6 +57,30 @@ logger = logging.getLogger(__name__)
 # before the saved recommendation can be assessed.
 _PREPARATION_SECONDS = 900
 _DRAFT_READINESS = {CampaignReadiness.GO, CampaignReadiness.GO_NARROW}
+
+
+def _has_addressed_buyer_problem(
+    research: AudienceResearch,
+    dossier: RelevanceDossier,
+    recommendation: CampaignRecommendation,
+    request: str,
+) -> bool:
+    if not research.problems:
+        return False
+    buyer_sources = {source.id for source in research.sources if source.tier is SourceTier.BUYER_VOICE}
+    grounded = {
+        problem.id for problem in research.problems if problem.grounding is Grounding.GROUNDED
+        and any(ref.source_id in buyer_sources and ref.quote.strip() for ref in problem.evidence)
+    }
+    allowed = set(recommendation.allowed_evidence_ids) - set(recommendation.forbidden_evidence_ids)
+    scope = dossier.first_email_scope
+    if scope and scope.request == request and scope.status == "addressed":
+        allowed.intersection_update(scope.evidence_ids)
+    return any(
+        fit.problem_id in grounded and fit.verdict in {FitVerdict.ADDRESSED, FitVerdict.SOLVED}
+        and not fit.blocked_by and fit.evidence_ids and set(fit.evidence_ids) <= allowed
+        for fit in dossier.problem_fits
+    )
 
 
 def _requires_existing_use(segment: AudienceSegment, brand_name: str) -> bool:
@@ -77,7 +113,7 @@ class _StageProgress(JobStatus):
 
 async def prepare_first_campaign(
     brand_id: UUID, provider: AIProvider, engine: Engine, status: JobStatus, objective: str,
-    offer_page_url: str | None = None,
+    offer_page_url: str | None = None, sender_name: str = "",
 ) -> None:
     deadline = monotonic() + _PREPARATION_SECONDS
     request = f"Write exactly one email. {objective}"
@@ -111,6 +147,7 @@ async def prepare_first_campaign(
         status.state = "done"
 
     try:
+        models = validate_overrides(get_settings().first_campaign_model_overrides)
         with Session(engine) as db:
             brand = db.get(Brand, brand_id)
             if brand is None:
@@ -163,7 +200,7 @@ async def prepare_first_campaign(
                 steps["product"] = "running"
                 status.say("Compiling the product facts needed for the first campaign")
                 job = CompilationJob(state="running", brand_id=brand_id, brand_name=brand.name)
-                await _compile(brand_id, engine, provider, job, compact=True,
+                await _compile(brand_id, engine, provider, job, model=models.get("knowledge_compiler"), compact=True,
                                on_progress=status.say, on_call=status.record)
                 if job.state != "completed":
                     raise MarketError(job.message)
@@ -175,17 +212,24 @@ async def prepare_first_campaign(
             market = MarketService(db)
             stages: list[tuple[str, str, Callable[[JobStatus], Awaitable[None]]]] = []
             if market.snapshot(brand_id) is None:
-                _require_search(provider, "rival_scout")
+                _require_search(provider, "rival_scout", overrides=models)
                 stages.append(("alternatives", "Checking the main market alternative", lambda job: _run_scan(
-                    brand_id, provider, engine, True, job, compact=True,
+                    brand_id, provider, engine, True, job, overrides=models, compact=True,
                 )))
             else:
                 steps["alternatives"] = "reused"
             demand = market.demand(brand_id)
-            if demand is None or recompiled:
-                _require_search(provider, "audience_cartographer")
+            previous_campaign = next((item for item in CampaignRepository(db).list_active(brand_id=brand_id)
+                                      if item.request == request and item.audience_segment), None)
+            previous_selection = None
+            if demand is not None and previous_campaign is not None:
+                previous_receipt = market.relevance_status(brand_id, previous_campaign.audience_segment)
+                if "knowledge_changed" in previous_receipt.stale_reasons:
+                    previous_selection = demand.named(previous_campaign.audience_segment)
+            if demand is None or (recompiled and previous_selection is None):
+                _require_search(provider, "audience_cartographer", overrides=models)
                 stages.append(("buyers", "Comparing the strongest audience hypotheses", lambda job: _run_audience_map(
-                    brand_id, provider, engine, job, compact=True,
+                    brand_id, provider, engine, job, overrides=models, compact=True,
                 )))
             else:
                 steps["buyers"] = "reused"
@@ -212,19 +256,32 @@ async def prepare_first_campaign(
                      or research_from_map(item, demand.source_cache) is not None)
             ]
 
-            def current_fit_first(item) -> tuple[int, int]:
-                receipt = market.relevance_status(brand_id, item.name)
-                ready = (receipt.status == "current" and receipt.dossier is not None
-                         and receipt.dossier.recommendation is not None
-                         and recommendation_for_request(receipt.dossier, request).readiness in _DRAFT_READINESS)
-                return (0 if ready else 1,
-                        0 if item.assessment.compatibility == "supported" else 1)
+            objective_words = significant_words(objective)
 
-            # A ready, source-backed recommendation beats repurchasing research
-            # for a higher-ranked but still unverified audience hypothesis.
-            # Otherwise spend the two-audience budget on known product fit
-            # before unresolved hypotheses, retaining market rank within each group.
-            candidates = sorted(candidates, key=current_fit_first)[:2]
+            def backed_by_buyer(audience: str, dossier: RelevanceDossier, recommendation: CampaignRecommendation) -> bool:
+                saved = market.store.latest_research(brand_id, audience)
+                return saved is not None and _has_addressed_buyer_problem(saved[1], dossier, recommendation, request)
+
+            def current_fit_first(item: AudienceSegment) -> tuple[int, int, float]:
+                receipt = market.relevance_status(brand_id, item.name)
+                priority = 2
+                if receipt.status == "current" and receipt.dossier is not None:
+                    recommendation = recommendation_for_request(receipt.dossier, request)
+                    if recommendation and recommendation.readiness in _DRAFT_READINESS:
+                        priority = 0 if backed_by_buyer(item.name, receipt.dossier, recommendation) else 1
+                shared_words = objective_words & significant_words(item.name)
+                return (priority,
+                        0 if item.assessment.compatibility == "supported" else 1,
+                        -overlap(objective, item.name) if len(shared_words) >= 2 else 0.0)
+
+            # Use current dossiers before spending on research, with firsthand
+            # buyer fit ahead of exploratory drafts. Keep the existing map
+            # order within ties on compatibility and the objective.
+            if previous_selection is not None:
+                candidates = [previous_selection]
+                status.say(f"Keeping the selected audience after Knowledge changed: {previous_selection.name}")
+            else:
+                candidates = sorted(candidates, key=current_fit_first)[:2]
             if not candidates:
                 if upgrade_audiences and len(upgrade_audiences) == len(demand.ranked):
                     finish("The saved audiences already use this offer. Review audiences for a new-buyer "
@@ -237,16 +294,16 @@ async def prepare_first_campaign(
                 )
                 return
             recovery_attempted = False
-            previous_block = ""
-            for index, candidate in enumerate(candidates):
+
+            async def assess(candidate: AudienceSegment, *, allow_recovery: bool) -> RelevanceStatus:
+                nonlocal recovery_attempted
                 check_time()
-                status.audience_attempt = index + 1
-                status.audience = candidate.name
                 research = market.store.latest_research(brand_id, candidate.name)
                 if research is None:
-                    _require_search(provider, "audience_researcher")
+                    _require_search(provider, "audience_researcher", overrides=models)
                     await stage("Checking evidence for the audience", lambda job, segment=candidate.name: _run_audience_research(
                         brand_id, provider, engine, job, segment=segment, compact=True,
+                        model=models.get("audience_researcher"),
                     ))
                 receipt = market.relevance_status(brand_id, candidate.name)
                 automatic_request = request if getattr(candidate, "added_by", "") == "cartographer" else ""
@@ -261,7 +318,7 @@ async def prepare_first_campaign(
                 if receipt.status != "current" or needs_scope:
                     await stage("Matching the audience's need to verified product facts", lambda job, segment=candidate.name, draft=automatic_request: _run_relevance_dossier(
                         brand_id, provider, engine, job, segment=segment, compact=True,
-                        draft_request=draft,
+                        draft_request=draft, model_overrides=models,
                     ))
                     receipt = market.relevance_status(brand_id, candidate.name)
                 if receipt.status != "current" or receipt.dossier is None:
@@ -276,30 +333,69 @@ async def prepare_first_campaign(
                     gaps = [decision_question]
                 # Optional decision questions must not buy another research
                 # pass when the saved contract already permits a scoped draft.
-                if (product is None and gaps and not can_draft
+                if (allow_recovery and product is None and gaps and not can_draft
                         and not receipt.dossier.verified_product_questions and not recovery_attempted):
                     recovery_attempted = True
-                    _require_search(provider, "material_researcher")
+                    _require_search(provider, "material_researcher", overrides=models)
                     await stage("Checking the product questions that can change the recommendation",
                                 lambda job, segment=candidate.name, questions=gaps,
                                 knowledge_id=receipt.dossier.knowledge_id, draft=automatic_request: _run_relevance_dossier(
                                     brand_id, provider, engine, job, segment=segment,
                                     product_gaps=questions, expected_knowledge_id=knowledge_id, compact=True,
-                                    draft_request=draft,
+                                    draft_request=draft, model_overrides=models,
                                 ))
                     receipt = market.relevance_status(brand_id, candidate.name)
+                return receipt
+
+            selected = None
+            previous_block = ""
+            comparison = ""
+            for index, candidate in enumerate(candidates):
+                status.audience_attempt = index + 1
+                status.audience = candidate.name
+                try:
+                    receipt = await assess(candidate, allow_recovery=selected is None)
+                except MarketError as exc:
+                    if selected is None:
+                        raise
+                    comparison = f"Kept {selected.name}. The comparison could not finish: {exc}"
+                    break
                 recommendation = recommendation_for_request(receipt.dossier, request) if receipt.dossier else None
                 if receipt.status != "current" or recommendation is None:
-                    finish("New evidence is saved. Recheck product fit in the audience map before drafting.")
+                    if selected is not None:
+                        comparison = f"Kept {selected.name}. No current dossier could be saved for {candidate.name}."
+                        break
+                    finish("New evidence is saved. A current audience recommendation is required before drafting.")
                     return
                 if recommendation.readiness in _DRAFT_READINESS:
+                    strong = backed_by_buyer(candidate.name, receipt.dossier, recommendation)
+                    if selected is not None:
+                        if strong:
+                            comparison = (f"Chose {candidate.name} because the offer addresses a verified buyer problem. "
+                                          f"The fit for {selected.name} remains a hypothesis.")
+                            selected = candidate
+                        else:
+                            comparison = f"Kept {selected.name}. {candidate.name} also lacks a verified buyer problem addressed by this offer."
+                        break
+                    selected = candidate
+                    if not strong and index + 1 < len(candidates):
+                        status.say(
+                            f"{candidate.name} supports an exploratory draft. Comparing {candidates[index + 1].name} "
+                            "for a verified buyer problem using the saved product and market analysis."
+                        )
+                        continue
+                    break
+                if selected is not None:
+                    comparison = f"Kept {selected.name}. The dossier for {candidate.name} does not support a draft for this objective."
                     break
                 next_action = recommendation.recommended_next_action or "Review the evidence for this audience before drafting."
                 current_scope = getattr(receipt.dossier, "first_email_scope", None)
                 current_question = (current_scope.audience_decision_question
                                     if current_scope and current_scope.request == request else "")
-                remaining = ([current_question] if current_question else
-                             recommendation.reasons or receipt.dossier.product_gaps_to_verify()
+                requirements = (current_scope.unmet_user_requirements
+                                if current_scope and current_scope.request == request else [])
+                remaining = (requirements or ([current_question] if current_question else [])
+                             or recommendation.reasons or receipt.dossier.product_gaps_to_verify()
                              or recommendation.unresolved_objections)
                 explanation = " ".join([next_action, *remaining[:1]])
                 status.say(f"Audience needs further verification: {candidate.name}. {explanation}")
@@ -308,9 +404,21 @@ async def prepare_first_campaign(
                     status.say(f"Checking the next audience: {candidates[index + 1].name}. "
                                "Using the saved product and market analysis.")
             else:
-                finish("No email is ready for this objective. Your sources and research are saved. "
-                       "Describe a narrower supported use below or review the audience evidence. "
-                       + explanation)
+                choice = (
+                    "Can you document the required detail below, or would you like to change the objective?"
+                    if requirements else "Review the evidence below to continue with a supported objective."
+                )
+                finish(f"No email is ready for this objective. Your sources and research are saved. "
+                       f"{explanation} {choice}")
+                return
+
+            candidate = selected
+            status.audience = candidate.name
+            receipt = market.relevance_status(brand_id, candidate.name)
+            recommendation = (recommendation_for_request(receipt.dossier, request)
+                              if receipt.status == "current" and receipt.dossier else None)
+            if recommendation is None or recommendation.readiness not in _DRAFT_READINESS:
+                finish("New evidence is saved. A current audience recommendation is required before drafting.")
                 return
 
             steps["fit"] = "ready"
@@ -323,10 +431,11 @@ async def prepare_first_campaign(
             page_url = (scope.product_page_url if scope is not None
                         and recommendation is not receipt.dossier.recommendation else None)
             campaign = CampaignService(db, provider, principal).create_campaign(CampaignCreateRequest(
-                name=f"{product.name if product else brand.name[:226]} — first campaign",
+                name=f"{product.name} — acquisition" if product else f"{brand.name[:226]} — first campaign",
                 request=request,
                 brand_id=brand_id,
                 audience_segment=candidate.name,
+                sender_name=sender_name or None,
                 product_url=product.url if product else None,
                 cta_url=product.url if product else page_url or None,
                 intent=CampaignIntent(
@@ -344,6 +453,7 @@ async def prepare_first_campaign(
             steps["brief"] = "ready"
             finish(" ".join(filter(None, [
                 previous_block,
+                comparison,
                 receipt.dossier.orientation,
                 next(iter(recommendation.reasons), ""),
                 recommendation.recommended_next_action,

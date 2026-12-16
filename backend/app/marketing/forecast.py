@@ -188,7 +188,9 @@ def forecast(
     if guided_acquisition and contract.kind is DeliverableKind.SINGLE_EMAIL:
         # Initial and corrected strategy with one schema retry each. The
         # writer and source reviewer each have one format retry per attempt.
-        return total + preflight + Forecast(low=3, high=8 + 4 * min(policy.max_revisions, 1))
+        # Buyer review gets one call at each end of an optional edit. The
+        # same rewrite slot is shared with factual repair.
+        return total + preflight + Forecast(low=4, high=9 + 5 * min(policy.max_revisions, 1))
     if direct_eligible is True:
         if focused_activation:
             return total + preflight + activation

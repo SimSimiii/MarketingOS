@@ -382,8 +382,11 @@ class MarketStore:
         """The current map row when a derived artifact needs its exact version."""
         return self._latest_map_row(brand_id)
 
-    def save_map(self, brand_id: UUID, demand: DemandMap) -> AudienceMapRow:
+    def save_map(
+        self, brand_id: UUID, demand: DemandMap, *, preserve_research: bool = False,
+    ) -> AudienceMapRow:
         previous = self._latest_map_row(brand_id)
+        rebounds = self._research_after_product_recheck(brand_id, previous, demand) if preserve_research else []
         row = AudienceMapRow(
             brand_id=brand_id,
             version=(previous.version + 1) if previous else 1,
@@ -392,9 +395,40 @@ class MarketStore:
             unobvious_segments=sum(1 for item in demand.segments if item.unobvious),
         )
         self._session.add(row)
+        for research in rebounds:
+            self._session.add(self._new_research_row(brand_id, research, row))
         self._session.commit()
         self._session.refresh(row)
         return row
+
+    def _research_after_product_recheck(
+        self, brand_id: UUID, previous: AudienceMapRow | None, demand: DemandMap,
+    ) -> list[AudienceResearch]:
+        if previous is None:
+            return []
+        original = DemandMap.model_validate(previous.payload)
+        if original.options.model_dump(exclude={"mode"}) != demand.options.model_dump(exclude={"mode"}):
+            return []
+        rebounds = []
+        for segment in demand.segments:
+            before = original.named(segment.name)
+            if before is None or before.definition == segment.definition:
+                continue
+            old_requirements = before.definition.required_product_capabilities
+            before_definition = segment.definition.model_copy(update={
+                "required_product_capabilities": old_requirements,
+            })
+            if audience_fingerprint(segment.model_copy(update={"definition": before_definition})) != audience_fingerprint(before):
+                continue
+            if self.user_audience(brand_id, segment.name) is not None:
+                continue
+            if found := self.latest_research(brand_id, segment.name):
+                _, research = found
+                rebounds.append(research.model_copy(update={
+                    "definition": segment.definition,
+                    "audience_fingerprint": audience_fingerprint(segment),
+                }))
+        return rebounds
 
     def _latest_map_row(self, brand_id: UUID) -> AudienceMapRow | None:
         statement = (
@@ -537,8 +571,20 @@ class MarketStore:
         research: AudienceResearch,
         source_map: AudienceMapRow | None,
     ) -> AudienceResearchRow:
+        row = self._new_research_row(brand_id, research, source_map)
+        self._session.add(row)
+        self._session.commit()
+        self._session.refresh(row)
+        return row
+
+    def _new_research_row(
+        self,
+        brand_id: UUID,
+        research: AudienceResearch,
+        source_map: AudienceMapRow | None,
+    ) -> AudienceResearchRow:
         previous = self.latest_research_row(brand_id, research.audience_name)
-        row = AudienceResearchRow(
+        return AudienceResearchRow(
             brand_id=brand_id,
             audience_key=_audience_key(research.audience_name),
             audience_name=research.audience_name,
@@ -547,10 +593,6 @@ class MarketStore:
             version=(previous.version + 1) if previous else 1,
             payload=research.model_dump(mode="json"),
         )
-        self._session.add(row)
-        self._session.commit()
-        self._session.refresh(row)
-        return row
 
     # --------------------------------------------------- product truth V2
 
@@ -575,6 +617,36 @@ class MarketStore:
         except ValidationError:
             logger.info("market: unreadable capability profile payload on row %s", row.id)
             return None
+
+    def historical_capability_evidence(self, brand_id: UUID) -> list[tuple[EvidenceLedger, set[str]]]:
+        """Find the ledger behind each ID when it first entered the catalogue."""
+        statement = (
+            select(ProductCapabilityProfileRow)
+            .where(col(ProductCapabilityProfileRow.brand_id) == brand_id)
+            .order_by(col(ProductCapabilityProfileRow.version))
+        )
+        issued: set[str] = set()
+        ids_by_knowledge: dict[UUID, set[str]] = {}
+        for row in self._session.exec(statement):
+            try:
+                profile = ProductCapabilityProfile.model_validate(row.payload)
+            except ValidationError:
+                continue
+            new_ids = {item.id for item in profile.capabilities
+                       if item.origin == "derived" and item.id.startswith("fact_")} - issued
+            if new_ids:
+                ids_by_knowledge.setdefault(row.knowledge_id, set()).update(new_ids)
+                issued.update(new_ids)
+        if not ids_by_knowledge:
+            return []
+        readings: list[tuple[EvidenceLedger, set[str]]] = []
+        for row in KnowledgeArtifactRepository(self._session).list_for_brand(brand_id):
+            if fact_ids := ids_by_knowledge.get(row.id):
+                try:
+                    readings.append((EvidenceLedger.model_validate(row.payload.get("evidence")), fact_ids))
+                except ValidationError:
+                    logger.info("market: unreadable evidence on knowledge row %s", row.id)
+        return readings
 
     def capability_profile_for_knowledge(
         self,

@@ -10,6 +10,7 @@ from app.ai.roles import validate_overrides
 from app.auth.principal import Principal
 from app.auth.scope import owned
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
+from app.marketing.acquisition import acquisition_choices
 from app.marketing.contract import parse_contract
 from app.marketing.direct import direct_brief, focused_activation
 from app.marketing.forecast import forecast
@@ -80,6 +81,10 @@ class NoExecutionToRestartError(Exception):
 
 class ExecutionNotCancellableError(Exception):
     """Raised when /cancel is called on an execution that isn't running."""
+
+
+class ExecutionNotResumableError(ValueError):
+    """The saved run can no longer be continued."""
 
 
 class CampaignTargetError(ValueError):
@@ -181,7 +186,7 @@ class CampaignService:
         read = self._campaigns.list_all if include_archived else self._campaigns.list_active
         return read(limit, offset, brand_id)
 
-    def latest_run_by_campaign(self, campaign_ids=None) -> dict[UUID, tuple[ExecutionStatus, datetime, bool]]:
+    def latest_run_by_campaign(self, campaign_ids=None) -> dict[UUID, tuple[ExecutionStatus, datetime, bool, int]]:
         """Feeds CampaignRead.last_run_status for a whole list in one query."""
         return self._executions.latest_by_campaign(campaign_ids)  # type: ignore[return-value]
 
@@ -610,6 +615,22 @@ class CampaignService:
                 "this audience's main need. Add product sources addressing the gaps below, "
                 "then rebuild the relevance dossier before generating."
             )
+        choices = []
+        contract = parse_contract(campaign.request)
+        if (not override_required and not campaign.channel and campaign.intent
+                and CampaignIntent.model_validate(campaign.intent).guided_acquisition
+                and contract.count == 1 and status.status is DossierState.CURRENT
+                and status.dossier_id and status.dossier and status.dossier.schema_version >= 2):
+            research = market.store.latest_research(campaign.brand_id, selected)
+            artifacts = market.artifacts_for(campaign.brand_id)
+            if research and artifacts:
+                steering = CampaignSteering.model_validate(campaign.steering or {})
+                excluded = {item.id.removeprefix("evidence:") for item in steering.items
+                            if item.choice == "exclude" and item.id.startswith("evidence:")}
+                choices = acquisition_choices(
+                    status.dossier_id, status.dossier, recommendation, research[1],
+                    artifacts.evidence, campaign.request, excluded,
+                )
         return CampaignGenerationAdvice(
             campaign_id=campaign.id,
             readiness=recommendation.readiness,
@@ -620,10 +641,11 @@ class CampaignService:
             reasons=list(dict.fromkeys(reasons)),
             override_required=override_required,
             user_message=message,
+            acquisition_choices=choices,
         )
 
     async def start_execution(
-        self, campaign: Campaign, *, generate_anyway: bool = False
+        self, campaign: Campaign, *, generate_anyway: bool = False, acquisition_argument_id: str | None = None,
     ) -> CampaignExecution:
         from app.core.config import get_settings
 
@@ -639,6 +661,11 @@ class CampaignService:
             )
         advice = self.generation_advice(campaign)
         snapshot = advice.model_dump(mode="json")
+        if acquisition_argument_id is not None:
+            choice = next((item for item in advice.acquisition_choices if item.id == acquisition_argument_id), None)
+            if choice is None:
+                raise CampaignTargetError("This argument no longer has current evidence for the campaign. Refresh the choices.")
+            snapshot["acquisition_argument"] = choice.model_dump(mode="json")
         # The recommendation is advisory, not an API permission system. The
         # UI uses ``generate_anyway`` to record that the warning was the
         # deliberate action the operator clicked; API clients remain free to
@@ -657,12 +684,46 @@ class CampaignService:
         )
 
     async def restart_execution(
-        self, campaign: Campaign, *, generate_anyway: bool = False
+        self, campaign: Campaign, *, generate_anyway: bool = False, acquisition_argument_id: str | None = None,
     ) -> CampaignExecution:
         executions = self._executions.list_by_campaign(campaign.id)
         if not executions:
             raise NoExecutionToRestartError("This campaign has never been run.")
-        return await self.start_execution(campaign, generate_anyway=generate_anyway)
+        return await self.start_execution(
+            campaign, generate_anyway=generate_anyway, acquisition_argument_id=acquisition_argument_id,
+        )
+
+    async def resume_execution(self, execution: CampaignExecution) -> CampaignExecution:
+        from app.core.config import get_settings
+        from app.orchestration import workflow_dispatch
+
+        settings = get_settings()
+        checkpoint = (execution.result or {}).get("_quota_checkpoint")
+        if (not execution.quota_resume_message or not checkpoint or workflow_dispatch.enabled()
+                or settings.ai_billing != "subscription" or settings.credit_billing_enabled):
+            raise ExecutionNotResumableError("This run has no work saved for quota recovery.")
+        campaign = self.get_campaign(execution.campaign_id)
+        if campaign is None or campaign.updated_at.isoformat() != checkpoint["campaign_updated_at"]:
+            raise ExecutionNotResumableError("The campaign changed. Start a new run to use its current settings.")
+        previous = self._executions.list_by_campaign(campaign.id)
+        if not previous or previous[0].id != execution.id or registry.is_campaign_running(campaign.id):
+            raise ExecutionNotResumableError("Open the latest run to continue this campaign.")
+        snapshot = self.generation_advice(campaign).model_dump(mode="json")
+        original = execution.recommendation_snapshot or {}
+        if argument := original.get("acquisition_argument"):
+            if argument not in snapshot["acquisition_choices"]:
+                raise ExecutionNotResumableError("The chosen argument changed. Choose a current argument for a new run.")
+            snapshot["acquisition_argument"] = argument
+        if snapshot.get("override_required") and (
+            not original.get("override_explicit") or original.get("recommendation") != snapshot.get("recommendation")
+            or original.get("dossier_status") != snapshot.get("dossier_status")
+        ):
+            raise ExecutionNotResumableError("Review the current campaign recommendation before generating.")
+        snapshot["override_explicit"] = bool(original.get("override_explicit") and snapshot.get("override_required"))
+        return execution_manager.launch(
+            campaign, self._ai_provider, self._engine, recommendation_snapshot=snapshot,
+            generated_despite_recommendation=bool(snapshot.get("override_required")), resume_from=checkpoint,
+        )
 
     def cancel_execution(self, execution: CampaignExecution) -> None:
         from app.orchestration import workflow_dispatch

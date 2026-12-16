@@ -24,6 +24,7 @@ from app.ai.roles import validate_overrides
 from app.core.config import get_settings
 from app.knowledge.artifacts import Sophistication
 from app.knowledge.ledger import EvidenceContext
+from app.market.audience_draft import AudienceDraftSuggestion
 from app.market.audience_research import AudienceResearch, review_research_interpretations
 from app.market.capabilities import CapabilityProfileDraft, ProductCapabilityProfile
 from app.market.claims import Claim, ClaimAxis, ComparisonStatus
@@ -320,6 +321,7 @@ class JobStatusRead(BaseModel):
         default_factory=dict,
     )
     audience_attempt: int = 0
+    audience_draft: AudienceDraftSuggestion | None = None
 
     @field_serializer("input_tokens", "output_tokens", "cache_read_tokens")
     def hide_tokens(self, value: int) -> int:
@@ -333,6 +335,7 @@ class JobStatusRead(BaseModel):
 class FirstCampaignRequest(BaseModel):
     objective: str = Field(min_length=10, max_length=2000)
     offer_page_url: HttpUrl | None = None
+    sender_name: str = Field(default="", max_length=256)
 
     @field_validator("objective", mode="before")
     @classmethod
@@ -456,7 +459,7 @@ class DemandMapRead(BaseModel):
             mapped_at=demand.mapped_at,
             # Validated priorities first, then researchability; stable ties.
             segments=[
-                AudienceSegmentRead.of(item, demand.admission_for(item))
+                AudienceSegmentRead.of(item, demand.research_admission_for(item))
                 for item in demand.ranked
             ],
         )
@@ -626,11 +629,9 @@ class UserAudienceRequest(BaseModel):
     change. A free-text paragraph would be kinder to type and would leave the
     admission check nothing to hold on to.
 
-    `signals` and `where` are what research actually spends its search on, and
-    they are optional here on purpose. An audience saved without them is not
-    researchable, the deterministic receipt says so in the same words it uses
-    for a mapped one, and the user can come back and finish it - which beats a
-    form that refuses to save half an idea.
+    `signals` and `where` are optional cues for audience research. A concrete
+    situation can be researched for an email without them. Prospecting still
+    requires an explicit observable signal and venue.
 
     Nothing else is required. Everything below `where` is the detail that makes
     a campaign to this buyer read differently from a campaign to any other, and
@@ -697,6 +698,15 @@ class UserAudienceRequest(BaseModel):
             sophistication=self.sophistication,
             added_by="user",
         )
+
+
+class AudienceDraftRequest(BaseModel):
+    description: str = Field(min_length=8, max_length=1200)
+
+    @field_validator("description", mode="before")
+    @classmethod
+    def tidy_description(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
 
 
 class ResearchAudienceRequest(BaseModel):

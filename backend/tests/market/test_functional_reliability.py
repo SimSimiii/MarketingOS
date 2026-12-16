@@ -80,6 +80,46 @@ def test_legacy_generated_profile_is_revalidated_for_api_and_retired_on_rebuild(
     assert maintained.capability("knowledge_base").state == "unsupported"
 
 
+@pytest.mark.parametrize("change", ["quote", "source", "condition", "time", "limit", "missing", "ambiguous"])
+def test_a_historical_fact_id_cannot_be_rebound_to_changed_or_ambiguous_evidence(change):
+    original = Evidence(
+        id="E1", kind="integration", claim="Widget offers more than 50 integrations.",
+        verbatim="Connect to 50+ native integrations", source="https://widget.example/",
+        context=EvidenceContext(subject="Widget", source_kind="vendor_statement", claim_scope="capability"),
+    )
+    old_ledger = EvidenceLedger(entries=[original])
+    old = derive_capability_profile(old_ledger, knowledge_id=uuid4(), knowledge_version=1)
+    capability = old.capabilities[0]
+    current = original.model_copy(deep=True)
+    current.id = "E7"
+    if change == "quote":
+        current.verbatim = "Connect to 20 native integrations"
+    elif change == "source":
+        current.source = "https://widget.example/other"
+    elif change == "condition":
+        current.context.conditions = "Enterprise plan only."
+    elif change == "time":
+        current.context.temporal_scope = "Before 2025."
+    elif change == "limit":
+        current.context.limitations = "Requires contacting support."
+    entries = [] if change == "missing" else [current]
+    if change == "ambiguous":
+        current.claim = "Widget connects to 50+ integrations."
+        entries.append(current.model_copy(update={"id": "E8", "claim": "Widget has a native integration catalogue."}))
+    ledger = EvidenceLedger(entries=entries)
+
+    rebuilt = derive_capability_profile(
+        ledger, knowledge_id=uuid4(), knowledge_version=2, previous=old,
+        historical_ledgers=[(old_ledger, {capability.id})],
+    )
+
+    assert rebuilt.state_of(capability.id) == "unknown"
+    revalidated = normalize_capability_profile(
+        old, ledger=ledger, knowledge_id=rebuilt.knowledge_id, knowledge_version=2,
+    )
+    assert revalidated.state_of(capability.id) == "unknown"
+
+
 def test_profile_digest_retains_commercial_sections_after_long_feature_introduction():
     text = "# Example\n" + "Feature description with many details. " * 1000
     text += "\n## Starter\n$9/month\n## Growth\n$14/month\n## Business\n$19/month\n"
@@ -133,14 +173,16 @@ def test_old_single_article_cannot_look_like_five_current_independent_problems()
     assert review_research_interpretations(reviewed).model_dump() == reviewed.model_dump()
 
 
-def test_finished_process_with_low_quality_report_has_explicit_degraded_outcome():
+def test_finished_process_distinguishes_reader_feedback_from_unresolved_strategy():
     execution = CampaignExecution(campaign_id=uuid4(), status=ExecutionStatus.COMPLETED,
         result={"run_status": "completed", "report": {"delivered": 1, "promised": 1,
                 "emails": [{"landed": False, "clean": True}]}})
+    assert execution.delivery_status == "ready_with_suggestions"
+    assert execution.outcome_status == "completed"
+    assert not execution.review_reasons
+    execution.result['report']['emails'][0]['unresolved'] = ['Argument needs review']
     assert execution.needs_review
     assert execution.outcome_status == "degraded"
-    assert execution.review_reasons
-    execution.result['report']['emails'][0]['unresolved'] = ['Argument needs review']
     assert not any('automatic' in reason for reason in execution.review_reasons)
     assert any('strategy or review' in reason for reason in execution.review_reasons)
 

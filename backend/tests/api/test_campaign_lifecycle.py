@@ -3,12 +3,14 @@
 "ask for copy, get copy" flow already covered by test_campaign_flow.py."""
 
 import asyncio
+import json
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, select
 
+from app.ai.base import ProviderCallError
 from app.ai.factory import get_ai_provider
 from app.main import app
 from app.models.agent_execution import AgentExecution
@@ -18,7 +20,7 @@ from app.models.generated_asset import GeneratedAsset
 from app.models.knowledge_artifacts import KnowledgeArtifactSet
 from app.models.knowledge_document import KnowledgeDocument
 from tests.api.conftest import await_terminal_status, create_campaign
-from tests.marketing.conftest import RoleScriptedProvider
+from tests.marketing.conftest import RoleScriptedProvider, campaign_brief, email_draft
 
 
 def test_archived_campaigns_are_hidden_by_default_and_visible_on_request(client: TestClient):
@@ -149,6 +151,138 @@ def test_campaign_list_reports_the_status_of_the_latest_run(client: TestClient):
     assert listed["last_run_at"] is not None
 
 
+def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(client, provider, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "ai_billing", "subscription")
+
+    class QuotaProvider(RoleScriptedProvider):
+        quota = True
+
+        async def generate(self, request):
+            if request.role == "claim_reviewer" and self.quota:
+                raise ProviderCallError(
+                    "Subscription exhausted", retryable=False, quota_exhausted=True,
+                    user_message="Try again at 7:39 PM.",
+                )
+            return await super().generate(request)
+
+    recorded = QuotaProvider(provider.defaults)
+    app.dependency_overrides[get_ai_provider] = lambda: recorded
+    campaign = create_campaign(client, request="Write exactly one email to introduce my note-taking app.")
+    policy = client.put(f"/api/campaigns/{campaign['id']}/policy", json={
+        "preset": "fast", "overrides": {"strategy_mode": "planned", "require_proof": False},
+    })
+    assert policy.status_code == 200, policy.text
+    first = client.post(f"/api/campaigns/{campaign['id']}/start", json={"generate_anyway": True}).json()
+    stopped = await_terminal_status(client, first["id"])
+    assert stopped["status"] == "failed"
+    assert stopped["quota_resume_message"] == "Try again at 7:39 PM."
+    assert stopped["quota_resume_role"] == "claim_reviewer"
+    plan_calls = recorded.calls_by_role["strategist"]
+    writer_calls = recorded.calls_by_role["email_writer"]
+    assert plan_calls > 0 and writer_calls == 1
+    assert "_quota_checkpoint" not in client.get(f"/api/executions/{first['id']}/result").json()["result"]
+
+    retry = client.post(f"/api/executions/{first['id']}/resume")
+    assert retry.status_code == 202, retry.text
+    paused_again = await_terminal_status(client, retry.json()["id"])
+    assert paused_again["quota_resume_role"] == "claim_reviewer"
+    assert recorded.calls_by_role["strategist"] == plan_calls
+    assert recorded.calls_by_role["email_writer"] == writer_calls
+
+    recorded.quota = False
+    resumed = client.post(f"/api/executions/{paused_again['id']}/resume")
+    assert resumed.status_code == 202, resumed.text
+    finished = await_terminal_status(client, resumed.json()["id"])
+    assert finished["status"] == "completed", finished
+    assert finished["quota_resume_message"] is None
+    assert len(finished["assets"]) == 1
+    assert recorded.calls_by_role["strategist"] == plan_calls
+    assert recorded.calls_by_role["email_writer"] == writer_calls
+    assert recorded.calls_by_role["claim_reviewer"] == 1
+    assert client.post(f"/api/executions/{first['id']}/resume").status_code == 409
+
+
+def test_quota_during_reply_edit_keeps_export_and_resumes_the_saved_edit(client, provider, monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "ai_billing", "subscription")
+
+    class QuotaProvider(RoleScriptedProvider):
+        quota = True
+
+        async def generate(self, request):
+            if request.role == "claim_reviewer" and self.quota and self.calls_by_role["claim_reviewer"] == 1:
+                raise ProviderCallError(
+                    "Subscription exhausted", retryable=False, quota_exhausted=True,
+                    user_message="Try again after the reset.",
+                )
+            return await super().generate(request)
+
+    recorded = QuotaProvider(provider.defaults)
+    original = "How do you write release notes?"
+    edited = "Do you use commits to draft release notes?"
+    plan = json.loads(campaign_brief(1))
+    plan["emails"][0].update(destination_kind="reply", call_to_action=original)
+    recorded.set_default("strategist", json.dumps(plan))
+    recorded.push("email_writer", email_draft(cta=original), edited)
+    recorded.push("buyer_reader", json.dumps({
+        "route": "copy", "field": "call_to_action", "finding": "The reader has too much to explain.",
+        "suggestion": "Ask about whether commits are used.",
+    }), '{"route":"keep","finding":"The specific question can be answered quickly."}')
+    app.dependency_overrides[get_ai_provider] = lambda: recorded
+    campaign = create_campaign(
+        client, request="Write one acquisition email with a reply question about their process.",
+        intent={"objective": "acquisition", "own_offer_acquisition": True},
+    )
+    source = client.post("/api/knowledge", json={
+        "campaign_id": campaign["id"], "title": "Product documentation",
+        "content": "Notewright drafts release notes from commits so you can review the notes before publishing.",
+    })
+    assert source.status_code == 201, source.text
+    policy = client.put(f"/api/campaigns/{campaign['id']}/policy", json={
+        "preset": "fast", "overrides": {"require_proof": False},
+    })
+    assert policy.status_code == 200
+    first = client.post(f"/api/campaigns/{campaign['id']}/start", json={"generate_anyway": True})
+    assert first.status_code == 202
+    paused = await_terminal_status(client, first.json()["id"])
+    assert paused["status"] == "completed"
+    assert paused["quota_resume_role"] == "claim_reviewer"
+    assert paused["quota_resume_message"] == "Try again after the reset."
+    assert original in paused["assets"][0]["content"]
+    paid = recorded.calls_by_role.copy()
+    assert paid["email_writer"] == 2 and paid["blind_reader"] == 1
+
+    recorded.quota = False
+    retry = client.post(f"/api/executions/{paused['id']}/resume")
+    assert retry.status_code == 202, retry.text
+    finished = await_terminal_status(client, retry.json()["id"])
+    assert finished["status"] == "completed"
+    assert finished["quota_resume_message"] is None
+    assert edited in finished["assets"][0]["content"]
+    assert recorded.calls_by_role["strategist"] == paid["strategist"]
+    assert recorded.calls_by_role["email_writer"] == paid["email_writer"]
+    assert recorded.calls_by_role["claim_reviewer"] == paid["claim_reviewer"] + 1
+    assert recorded.calls_by_role["blind_reader"] == paid["blind_reader"] + 1
+
+
+def test_editorial_only_history_is_ready_with_suggestions():
+    from app.models.enums import ExecutionStatus
+
+    email = {"clean": True, "unresolved": ["Editorial note: Tighten the opening."]}
+    execution = CampaignExecution(
+        campaign_id=uuid4(), status=ExecutionStatus.COMPLETED,
+        result={"run_status": "degraded", "report": {"delivered": 1, "promised": 1, "emails": [email]}},
+    )
+    assert execution.delivery_status == "ready_with_suggestions"
+    assert execution.outcome_status == "completed"
+    email["unresolved"].append("Verify the setup requirement.")
+    assert execution.delivery_status == "correction_required"
+    assert execution.outcome_status == "degraded"
+
+
 def test_cancel_unknown_execution_is_404(client: TestClient):
     response = client.post("/api/executions/00000000-0000-0000-0000-000000000000/cancel")
     assert response.status_code == 404
@@ -198,8 +332,8 @@ def test_a_policy_preset_routes_roles_to_its_overridden_model(
     execution = await_terminal_status(client, started.json()["id"])
     assert execution["status"] == "completed", execution.get("error_message")
 
-    # Fast keeps the validated model and saves time through fewer review passes.
-    assert provider.requests_for("email_writer")[0].model == "gpt-5.6-sol"
+    # Fast uses the current campaign model and saves time through fewer review passes.
+    assert provider.requests_for("email_writer")[0].model == "gpt-6.2-sol"
     # ...and it turns the critic off entirely.
     assert provider.calls_by_role["conversion_critic"] == 0
 

@@ -55,16 +55,16 @@ test('historical audience reaction estimates are replaced without changing produ
 
 
 test('delivery warnings survive a completed process or legacy missing run_status', () => {
-  const result = { report: { delivered: 1, promised: 1, emails: [{ clean: true, landed: false }] } };
+  const result = { report: { delivered: 1, promised: 1, emails: [{ clean: true, landed: false, unresolved: ['Check this product condition'] }] } };
   const review = executionReview('completed', result, null);
   assert.equal(review.needsReview, true);
-  assert.equal(review.label, 'Drafts need review');
+  assert.equal(review.label, 'Correction required');
   assert.ok(review.reasons.length);
   const strategy = executionReview('completed', { report: { emails: [{ clean: true, unresolved: ['Argument needs review'] }] } }, null);
   assert.ok(strategy.reasons.some(reason => reason.includes('strategy or review')));
   assert.ok(strategy.reasons.every(reason => !reason.includes('automatic')));
   assert.equal(executionReview('running', result, null).needsReview, false);
-  assert.equal(executionReview('completed', { report: { delivered: 1, promised: 2 } }, null).label, 'Partial delivery');
+  assert.equal(executionReview('completed', { report: { delivered: 1, promised: 2 } }, null).label, 'Correction required');
   assert.equal(executionReview('completed', { report: { delivered: 1, promised: 1, emails: [{ landed: true, clean: true }] } }, null).needsReview, false);
 });
 
@@ -77,5 +77,12 @@ test('a source-reviewed email without a cold read does not invent an editorial f
   }, null).needsReview, true);
   assert.equal(executionReview('completed', {
     ...result, report: { ...result.report, emails: [{ ...email, read_reported: true }] },
-  }, null).needsReview, true);
+  }, null).label, 'Ready with suggestions');
+});
+
+test('editorial notes on a clean email are optional even for older degraded runs', () => {
+  const report = { delivered: 1, promised: 1, emails: [{ clean: true, unresolved: ['Editorial note: Tighten the opening.'] }] };
+  const review = executionReview('completed', { run_status: 'degraded', report }, null);
+  assert.equal(review.needsReview, false);
+  assert.equal(review.label, 'Ready with suggestions');
 });

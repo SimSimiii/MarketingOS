@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
@@ -29,6 +29,7 @@ import type {
 } from "@/lib/types";
 import { refreshPage } from "@/lib/page-data";
 import { formatDate } from "@/lib/format";
+import { startVisiblePolling } from "@/lib/visible-polling";
 
 /** The same card the live board uses.
  *
@@ -61,6 +62,25 @@ export function MarketView({
   const [now, setNow] = useState(() => Date.now());
 
   const running = job?.state === "running";
+  const audienceJobActive = running && ["audience_draft", "audience_research", "relevance_dossier"].includes(job.kind);
+
+  useEffect(() => {
+    if (!audienceJobActive) return;
+    let active = true;
+    const stop = startVisiblePolling(async () => {
+      try {
+        api.invalidate();
+        const latest = await api.getMarketJob(brand.id);
+        if (!active) return;
+        setJob(latest);
+        setNow(Date.now());
+        if (latest?.state === "done" && latest.kind !== "audience_draft") refreshPage();
+      } catch {
+        // A temporary connection failure should keep the last status visible.
+      }
+    }, 3500);
+    return () => { active = false; stop(); };
+  }, [audienceJobActive, brand.id]);
 
   const [refreshing, setRefreshing] = useState(false);
   async function refreshStatus() {
@@ -124,6 +144,17 @@ export function MarketView({
     },
     [brand.id],
   );
+
+  async function draftAudience(description: string) {
+    setStarting(true);
+    try {
+      const started = await api.draftAudience(brand.id, description);
+      setJob(started);
+      return started;
+    } finally {
+      setStarting(false);
+    }
+  }
 
   const buildDossier = useCallback(
     async (segment: string, rebuild: boolean, verifyProductGaps = false) => {
@@ -219,6 +250,8 @@ export function MarketView({
             onProspect={findProspects}
             onResearch={researchAudience}
             onDossier={buildDossier}
+            onDraft={draftAudience}
+            draftJob={job?.kind === "audience_draft" ? job : null}
             busy={starting || running}
             runningKind={running ? (job?.kind ?? null) : null}
           />

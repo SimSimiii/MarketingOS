@@ -2,7 +2,7 @@ import asyncio
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
@@ -25,9 +25,15 @@ from app.schemas.campaign import (
     GeneratedAssetRead,
     RunningExecutionRead,
 )
+from app.schemas.email_client_review import ClientReviewLink
 from app.schemas.execution_log import ExecutionLogRead, ExecutionTimeline
+from app.services import client_review
 from app.services import revision_service as revisions
-from app.services.campaign_service import CampaignService, ExecutionNotCancellableError
+from app.services.campaign_service import (
+    CampaignService,
+    ExecutionNotCancellableError,
+    ExecutionNotResumableError,
+)
 
 router = APIRouter(prefix="/executions", tags=["executions"])
 
@@ -107,6 +113,17 @@ def get_execution_assets(
     return _assets(service, execution_id)
 
 
+@router.post("/{execution_id}/resume", response_model=CampaignExecutionRead, status_code=status.HTTP_202_ACCEPTED)
+async def resume_execution(execution_id: UUID, service: CampaignServiceDep) -> CampaignExecutionRead:
+    execution = service.get_execution(execution_id)
+    if execution is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Execution not found")
+    try:
+        return CampaignExecutionRead.model_validate(await service.resume_execution(execution))
+    except ExecutionNotResumableError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
 def _owned_asset(
     service: CampaignService, session: Session, execution_id: UUID, asset_id: UUID
 ) -> tuple[CampaignExecution, GeneratedAsset]:
@@ -119,6 +136,34 @@ def _owned_asset(
     if asset is None or asset.campaign_execution_id != execution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Email not found")
     return execution, asset
+
+
+@router.get("/{execution_id}/assets/{asset_id}/client-review", response_model=ClientReviewLink | None)
+def get_client_review_link(
+    execution_id: UUID, asset_id: UUID, service: CampaignServiceDep, session: SessionDep, response: Response,
+) -> ClientReviewLink | None:
+    _, asset = _owned_asset(service, session, execution_id, asset_id)
+    response.headers["Cache-Control"] = "no-store"
+    return client_review.link_status(session, asset)
+
+
+@router.post("/{execution_id}/assets/{asset_id}/client-review", response_model=ClientReviewLink)
+def create_client_review_link(
+    execution_id: UUID, asset_id: UUID, service: CampaignServiceDep, session: SessionDep, response: Response,
+) -> ClientReviewLink:
+    execution, asset = _owned_asset(service, session, execution_id, asset_id)
+    response.headers["Cache-Control"] = "no-store"
+    return client_review.publish(session, asset, execution)
+
+
+@router.delete("/{execution_id}/assets/{asset_id}/client-review", status_code=204)
+def revoke_client_review_link(
+    execution_id: UUID, asset_id: UUID, service: CampaignServiceDep, session: SessionDep,
+) -> Response:
+    _, asset = _owned_asset(service, session, execution_id, asset_id)
+    client_review.revoke(session, asset)
+    session.commit()
+    return Response(status_code=204)
 
 
 def _history(session: Session, asset: GeneratedAsset) -> EmailRevisionHistory:

@@ -2,9 +2,22 @@
 
 import pytest
 
-from app.marketing.briefs import ArgumentOption, CampaignBrief, EmailBrief, ValueCase
+from app.marketing.briefs import (
+    ArgumentOption,
+    ArgumentPresentation,
+    BuyingDecision,
+    CampaignBrief,
+    DecisionExample,
+    EmailBrief,
+    EssentialProof,
+    PresentationComparison,
+    ReplyQuestion,
+    ReplyRationale,
+    ValueCase,
+)
 from app.marketing.contract import parse_contract
 from app.marketing.gates import GateReport
+from app.marketing.intent import CampaignIntent
 from app.marketing.reader import PanelRead
 from app.marketing.request import CampaignRequest
 from app.marketing.strategist import Strategist
@@ -50,6 +63,100 @@ def test_partial_support_does_not_keep_the_full_benefit(allowed):
 def test_excluded_fact_cannot_support_visible_value():
     brief = EmailBrief(evidence_ids=["E1", "E2"], forbidden_evidence_ids=["E2"], value_case=value())
     assert "Manage book orders" not in brief.render()
+
+
+def test_decision_example_and_reply_rationale_stay_at_the_assigned_scope():
+    planned = ValueCase(
+        reader_benefit="Draft release notes",
+        evidence_ids=["E1"],
+        decision_example=DecisionExample(
+            situation="Preparing a release", current_task="Read commits",
+            decision_at_stake="Which changes belong in the release notes",
+            product_operation="Draft notes from commits", observable_result="A draft to review",
+            evidence_ids=["E2"],
+        ),
+    )
+    choice = ArgumentOption(
+        evidence_ids=["E1", "E2"], value_case=planned, destination_kind="reply",
+        reply_rationale=ReplyRationale(reason_to_answer="Identify who reviews a draft", effort="One short answer"),
+    )
+    brief = EmailBrief().with_argument(choice)
+    assert "Which changes belong in the release notes" in brief.render()
+    assert "Identify who reviews a draft" in brief.render()
+    narrowed = brief.model_copy(update={"forbidden_evidence_ids": ["E2"], "destination_kind": "web"})
+    assert "Draft release notes" in narrowed.render()
+    assert "Which changes belong in the release notes" not in narrowed.render()
+    assert "Identify who reviews a draft" not in narrowed.render()
+
+
+@pytest.mark.parametrize("selected", [frozenset({"E1"}), frozenset({"E1", "E2"})])
+def test_selected_value_can_reference_proof_omitted_from_main_assignment(selected):
+    planned = ValueCase(reader_benefit="Draft release notes before deciding whether to subscribe.",
+                        evidence_ids=["E1", "E2"])
+    campaign = CampaignBrief(emails=[EmailBrief(evidence_ids=["E1"], value_case=planned)])
+    result = Strategist(None)._normalize(
+        campaign, parse_contract("Write 1 email"), artifacts_fixture(),
+        intent=CampaignIntent(objective="acquisition", own_offer_acquisition=True),
+        selected_evidence=selected,
+    )
+    [email] = result.emails
+    expected = planned if "E2" in selected else ValueCase()
+    assert email.value_case == expected
+
+
+def test_selected_presentation_and_differentiator_keep_their_evidence():
+    comparison = PresentationComparison(
+        selected_form="missed_benefit",
+        selection_reason="Shows why the buyer should keep a specific detail",
+        candidates=[
+            ArgumentPresentation(form="risk", opening="Show the risk", buyer_gain="Avoid rework",
+                                 evidence_ids=["E1"], next_step="Reply about review"),
+            ArgumentPresentation(form="missed_benefit", opening="Show the lost selling detail",
+                                 buyer_gain="Keep material offer details", evidence_ids=["E2"],
+                                 next_step="Reply about keeping or cutting a detail"),
+        ],
+    )
+    planned = ValueCase(
+        reader_benefit="Keep documented selling details", evidence_ids=["E1"],
+        buying_decision=BuyingDecision(current_alternative="a manual check",
+                                       tradeoff="a detail may be dropped while looking for its source",
+                                       reason_to_choose="Review it against the offer documents"),
+        primary_differentiator=EssentialProof(evidence_ids=["E2"], purpose="Show the compiled offer reference"),
+        presentation=comparison,
+    )
+    campaign = CampaignBrief(emails=[EmailBrief(evidence_ids=["E1"], value_case=planned)])
+    [email] = Strategist(None)._normalize(
+        campaign, parse_contract("Write 1 email"), artifacts_fixture(),
+        intent=CampaignIntent(objective="acquisition", own_offer_acquisition=True),
+        selected_evidence=frozenset({"E1", "E2"}),
+    ).emails
+    rendered = email.render(for_writer=True)
+    assert "a manual check" in rendered
+    assert "Show the lost selling detail" in rendered
+    assert "Show the risk" not in rendered
+    assert "Primary differentiator [E2]" in rendered
+    restricted = email.model_copy(update={"forbidden_evidence_ids": ["E2"]}).render(for_writer=True)
+    assert "a manual check" in restricted
+    assert "Show the lost selling detail" not in restricted
+    assert "Show the risk" not in restricted
+    assert "Primary differentiator" not in restricted
+
+
+def test_reply_rationale_shows_the_decision_for_the_chosen_question_only():
+    question = ReplyQuestion(
+        question="Would you cut the claim or check the source?",
+        reader_interest="Recognize a recurring review choice", effort="One short answer",
+        decision_advanced="Whether checking the source would preserve a selling point",
+        intent="choice",
+    )
+    brief = EmailBrief(
+        destination_kind="reply", call_to_action=question.question,
+        reply_rationale=ReplyRationale(reason_to_answer=question.reader_interest,
+                                      effort=question.effort, candidates=[question]),
+    )
+    assert question.decision_advanced in brief.render(for_writer=True)
+    brief.call_to_action = "Who approves the draft?"
+    assert question.decision_advanced not in brief.render(for_writer=True)
 
 
 def test_distinct_later_argument_keeps_its_shared_mechanism_dependency():

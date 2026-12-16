@@ -14,7 +14,7 @@ from sqlalchemy import Engine
 from sqlmodel import Session
 
 from app.ai.base import AIRequest, AIUsage, ResearchTool
-from app.ai.models import MODEL_COST_PER_1K_TOKENS, usage_cost_usd
+from app.ai.models import MODEL_COST_PER_1K_TOKENS, OpenAIModel, usage_cost_usd
 from app.core.config import assert_prepaid_prices_current
 from app.core.database import engine as app_engine
 from app.models.brand import Brand
@@ -25,7 +25,9 @@ from app.models.linkedin import LinkedInRun
 from app.models.user import User
 from app.services.credit_service import debit, refund
 
-_SUPPORTED = frozenset({"haiku", "sonnet", "opus", "fable5", "gpt-5.6-sol"})
+_SUPPORTED = frozenset({
+    "haiku", "sonnet", "opus", "fable5", OpenAIModel.LEGACY_SOL, OpenAIModel.SOL, OpenAIModel.TERRA,
+})
 _MAX_SEARCHES = 5
 _RESEARCH_INPUT_BOUND = 1_050_000
 _PROMPT_OVERHEAD = 8_192

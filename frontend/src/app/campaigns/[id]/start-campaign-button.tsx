@@ -16,12 +16,14 @@ export function StartCampaignButton({
   campaignId,
   advice,
   hasActiveRun = false,
+  acquisitionArgumentId,
 }: {
   campaignId: string;
   advice: CampaignGenerationAdvice | null;
   hasActiveRun?: boolean;
+  acquisitionArgumentId?: string;
 }) {
-  const launcher = useRunLauncher(campaignId, "start");
+  const launcher = useRunLauncher(campaignId, "start", acquisitionArgumentId);
 
   return (
     <>
@@ -36,7 +38,7 @@ export function StartCampaignButton({
           ? "Starting…"
           : advice?.override_required
             ? "Generate anyway"
-            : "Run campaign"}
+            : acquisitionArgumentId ? "Write email" : "Run campaign"}
       </Button>
       {launcher.dialog}
     </>

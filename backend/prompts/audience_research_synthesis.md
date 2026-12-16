@@ -11,6 +11,21 @@ corpus below.
 {{ corpus }}
 
 # Source rules
+{% if focused | default(false) %}
+- Keep the exact buyer, object and workflow the sender described. Reject unsupported
+  substitutions in problems, buyer phrases, and other findings. For example, a
+  complaint about the interior of a vehicle cannot substantiate a problem with
+  a removable child safety seat. Leave fields blank when there is no precise match.
+- Include a sourced situation when an exact audience match exists, even if you
+  have only one relevant observation. Leave the situation empty when every
+  readable source describes an adjacent problem.
+- Evidence of the same situation in another market supports contextual observations
+  only. It cannot establish demand, reach, or current applicability in the target market.
+{% if service_area | default('') %}
+  This area excerpt identifies the relevant geography for comparison. It is not a
+  buyer source and may not be cited: {{ service_area | tojson }}.
+{% endif %}
+{% endif %}
 
 - Test the structured workflow and need hypotheses. Prioritize problems whose quotations
   explicitly concern that workflow. General business stress or adjacent marketing work is
@@ -65,6 +80,20 @@ each quote against that exact source and discards failures.
   with stable P1, P2... ids, computes corroboration from distinct domains, and decides
   grounding. `cost` is optional. If a cost contains a number, attach `cost_evidence` whose
   verified quote contains that number.
+  Add `importance_signals` only when a firsthand source already cited for this problem
+  states a concrete consequence (`impact`), repeated work (`recurrence`), a time constraint
+  (`urgency`), or an action taken to find, fund or change a solution (`seeking_solution`).
+  Each signal needs its own exact supporting quote and a brief `observation` scoped to
+  the buyer who reported it. Supply at most one signal per kind. Missing signals are
+  unknown. Never infer severity, frequency across buyers, urgency, or willingness to
+  pay from the wording of a complaint or from the audience candidate.
+  Add `current_method` when the same firsthand account describes how that buyer
+  handles the work and reports the associated problem. Give an exact `use` quote.
+  If the same buyer also explains what they value in that method, give an exact
+  `advantage` quote from the same source. Keep each quote under 600 characters.
+  The problem itself records the friction. Do not combine different speakers from
+  the same thread, substitute a method from the candidate, or assume the buyer plans
+  to switch. Keep the advantage empty when the buyer does not report one.
 - `buyer_phrases`: exact Tier 1 language. The phrase itself must occur inside the attached
   quote. Use only `names_the_problem`, `names_a_tool`, `complaint`, or `avoided`.
 - `triggers`, `desired_outcomes`, `signals`, and `where`: sourced observations, or explicitly

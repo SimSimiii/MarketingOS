@@ -5,8 +5,28 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { api } from "@/lib/api-client";
+import { Button } from "@/components/ui/button";
+import { ApiError, api } from "@/lib/api-client";
+import { refreshPage } from "@/lib/page-data";
 import type { CampaignGenerationAdvice } from "@/lib/types";
+
+export function ResumeGenerationButton({ campaignId, executionId }: { campaignId: string; executionId: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+
+  async function resume() {
+    setBusy(true);
+    try {
+      const execution = await api.resumeExecution(executionId);
+      router.push(`/campaigns/${campaignId}/executions/${execution.id}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not resume generation");
+      setBusy(false);
+    }
+  }
+
+  return <Button disabled={busy} onClick={resume}>{busy ? "Resuming…" : "Resume generation"}</Button>;
+}
 
 /** "discovery only", from `discovery_only` - the words the recommendation
  * stores are identifiers, and the reader should see neither underscores nor
@@ -49,7 +69,7 @@ export function AdviceSummary({ advice }: { advice: CampaignGenerationAdvice }) 
  * a browser may also start suppressing after a few uses, silently turning the
  * question into a yes. One implementation, asked in the product's own dialog.
  */
-export function useRunLauncher(campaignId: string, mode: "start" | "restart") {
+export function useRunLauncher(campaignId: string, mode: "start" | "restart", acquisitionArgumentId?: string) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [pendingAdvice, setPendingAdvice] = useState<CampaignGenerationAdvice | null>(null);
@@ -59,12 +79,13 @@ export function useRunLauncher(campaignId: string, mode: "start" | "restart") {
     try {
       const execution =
         mode === "start"
-          ? await api.startCampaign(campaignId, generateAnyway)
+          ? await api.startCampaign(campaignId, generateAnyway, acquisitionArgumentId)
           : await api.restartCampaign(campaignId, generateAnyway);
       setPendingAdvice(null);
       router.push(`/campaigns/${campaignId}/executions/${execution.id}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : `Could not ${mode} the campaign`);
+      if (acquisitionArgumentId && error instanceof ApiError && error.status === 422) refreshPage();
       setBusy(false);
     }
   }
@@ -73,6 +94,12 @@ export function useRunLauncher(campaignId: string, mode: "start" | "restart") {
     setBusy(true);
     try {
       const advice = await api.getCampaignGenerationAdvice(campaignId);
+      if (!acquisitionArgumentId && advice.acquisition_choices?.length) {
+        refreshPage();
+        router.push(`/campaigns/${campaignId}#acquisition-argument`);
+        setBusy(false);
+        return;
+      }
       if (advice.override_required) {
         setPendingAdvice(advice);
         setBusy(false);

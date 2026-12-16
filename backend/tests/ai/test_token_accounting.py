@@ -13,7 +13,7 @@ import pytest
 from app.ai import claude_provider
 from app.ai.base import AIMessage, AIRequest, AIUsage
 from app.ai.claude_provider import ClaudeProvider
-from app.ai.models import ClaudeModel, usage_cost_usd
+from app.ai.models import ClaudeModel, OpenAIModel, usage_cost_usd
 
 
 class _FakeTextBlock:
@@ -139,3 +139,12 @@ def test_an_unknown_model_falls_back_instead_of_raising():
     assert usage_cost_usd("some-future-model", AIUsage(input_tokens=1_000)) == pytest.approx(
         0.003
     )
+
+
+@pytest.mark.parametrize(("uncached", "cached", "expected"), [
+    (1_000, 1_000, 0.0121),
+    (2_000, 271_000, 0.0772),
+])
+def test_current_sol_cost_uses_the_full_input_for_the_long_context_threshold(uncached, cached, expected):
+    usage = AIUsage(input_tokens=uncached, cache_read_input_tokens=cached, output_tokens=1_000)
+    assert usage_cost_usd(OpenAIModel.SOL, usage) == pytest.approx(expected)

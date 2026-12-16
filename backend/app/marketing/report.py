@@ -11,7 +11,7 @@ and a system that gets better at one company's marketing.
 
 from pydantic import BaseModel, Field
 
-from app.marketing.reader import PULL_THRESHOLD, PanelRead
+from app.marketing.reader import PULL_THRESHOLD, BuyerReview, PanelRead
 
 
 class ReaderVerdict(BaseModel):
@@ -143,6 +143,7 @@ class EmailReportLine(BaseModel):
     #: What the cold readers said about the version that shipped. Empty
     #: only when nobody could read it. See `ReaderVerdict`.
     reader_verdicts: list[ReaderVerdict] = Field(default_factory=list)
+    buyer_review: BuyerReview | None = None
     #: Interchangeable openings and category boilerplate found in the
     #: shipped copy, as the free differentiation check reported them.
     #: Present on the receipt even when the run was too cheap to act on

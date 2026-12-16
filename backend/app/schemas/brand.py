@@ -56,6 +56,27 @@ class ProductOfferRead(BaseModel):
     url: str
 
 
+class CampaignPreferences(BaseModel):
+    model_config = ConfigDict(from_attributes=True, str_strip_whitespace=True)
+
+    sender_name: str = Field(default="", max_length=256)
+    directions: str = Field(default="", max_length=1000)
+
+
+class ProductSourceImpact(BaseModel):
+    asset_id: UUID
+    title: str
+    campaign_id: UUID
+    execution_id: UUID
+    passages: list[str]
+
+
+class ProductSourceReview(BaseModel):
+    captured_at: UtcDatetime | None = None
+    evidence_needs_refresh: bool = False
+    impacts: list[ProductSourceImpact] = Field(default_factory=list)
+
+
 class BrandStyleUpdate(BaseModel):
     """How this brand's email looks once it is rendered.
 

@@ -36,11 +36,14 @@ la recommandation déclenchent une vérification officielle bornée. Une fois
 l’audience jugée compatible, le parcours enregistre le brief d’un email
 en mode Fast et rend la main pour vérifier la cible avant la génération.
 Si la préparation s’arrête, les étapes enregistrées peuvent être réutilisées.
-La sélection conserve en priorité un dossier courant autorisant l'email. Sinon,
-elle privilégie les audiences dont la compatibilité produit est déjà soutenue,
-avant les hypothèses inconnues, tout en gardant le classement de marché dans
-chaque groupe et la limite de deux audiences examinées. Cette priorité utilise
-les états établis par l'analyse ; elle ne transforme pas une hypothèse en preuve.
+La sélection privilégie un dossier courant dont le produit peut traiter un
+problème rapporté directement par un acheteur de cette audience. Si le premier
+dossier autorise seulement un brouillon exploratoire, la préparation peut
+examiner le deuxième candidat du classement. Elle réutilise Knowledge, le scan
+et les résultats de recherche et dossiers courants. Si le deuxième candidat
+n’apporte aucun problème vérifié et couvert, ou si la comparaison dépasse le
+budget ou échoue, le premier candidat reste retenu tant que son dossier est
+courant. Il y a au plus deux audiences examinées par préparation.
 Le dossier resserré conserve le niveau Deep pour la décision de pertinence.
 Pour une audience proposée automatiquement, le même appel distingue désormais
 la compatibilité de toute la cible et un `first_email_scope` répondant à la
@@ -109,6 +112,15 @@ Une valeur est un nom de modèle, jamais un tier. Ces sélections sont refusées
 en facturation par crédits. Archiver la configuration précédente et nommer la
 révision si l'on compare deux fournisseurs ; ne pas présenter des conditions
 différentes comme un A/B strict.
+
+Pour comparer les modèles dans le parcours guidé, définir
+`FIRST_CAMPAIGN_MODEL_OVERRIDES` dans l'environnement de l'instance d'audit.
+Cet objet JSON associe chaque rôle de préparation à un modèle. L'exemple de
+`backend/.env.example` utilise Terra pour la compilation et le profilage
+concurrentiel, puis Sol pour la carte d'audiences et le dossier de pertinence.
+Les autres rôles utilisent leurs modèles habituels. Consigner ce réglage dans
+le cas et utiliser des bases isolées pour attribuer les résultats à chaque
+configuration. Les étapes déjà enregistrées peuvent être réutilisées.
 
 La découverte de concurrents cherche des URL ; le profilage lit les pages
 avec le crawler Python et vérifie les citations. La carte d'audiences utilise
@@ -243,6 +255,11 @@ ou de quota n'est pas relancé par ce mécanisme.
 Évaluer séparément : citations réellement présentes, source vendor ou utilisateur,
 date et indépendance, problème observé ou inféré, portée du produit compatible,
 lien problème/preuve/action et avis de lancement. Un dossier stale n'est pas courant.
+Quand une source directe décrit la méthode actuelle, examiner ce que l’acheteur
+apprécie et la difficulté qu’il rapporte dans le même récit. L’acquisition guidée
+utilise ce contexte pour le problème lié aux preuves de l’argument. Dans l’email,
+vérifier que la méthode est présentée comme une situation possible et que l’apport
+du produit reste limité à ce que ses propres sources documentent.
 Une modification des connaissances peut imposer une nouvelle recherche de pertinence.
 La route `/audience/relevance/rebuild` force un nouveau dossier : ne l'utiliser
 qu'après diagnostic, jamais comme simple bouton de rafraîchissement.
@@ -288,6 +305,13 @@ Un brouillon n'est jamais envoyé par ce protocole.
 Sur une console Windows qui refuse un caractère Unicode dans les sorties,
 ajouter `-X utf8` après `python.exe` ; ne pas relancer une génération simplement
 parce que l'affichage de sa sortie a échoué.
+
+Après validation des sources, l’acquisition guidée peut lire l’email du point de
+vue d’un acheteur. Le lecteur voit l’email et l’audience. Une suggestion de
+formulation peut déclencher une retouche d’un seul champ et une comparaison.
+La retouche utilise le créneau partagé avec la réparation factuelle et passe
+sa propre revue des sources. Les décisions qui concernent le brief apparaissent
+dans le rapport. La simulation ne mesure aucune conversion.
 
 Évaluer avec la grille stable 25/20/20/15/10/10 du skill, en distinguant les lacunes
 des sources des défauts du générateur. Les réserves d'un lecteur simulé restent
@@ -488,6 +512,14 @@ Après une nouvelle Knowledge, `audit_brand_flow.py derive` appelle normalement
 ne remplace pas cette dérivation. Des IDs atomiques peuvent changer avec le
 libellé ou la découpe d’une citation ; ne pas forcer des alias par ressemblance.
 
+Lors de la reconstruction du dossier, MarketingOS réévalue automatiquement
+l’audience sélectionnée si ses références produit sont devenues inconnues dans
+la Knowledge courante. Une reprise guidée avec le même objectif conserve aussi
+l’audience de la campagne précédente si son dossier pointe vers une ancienne
+Knowledge. La recherche acheteur vérifiée est réutilisée quand seules les
+références produit changent. Le dossier courant utilise les nouvelles preuves
+et signale les exigences dont la prise en charge reste inconnue.
+
 Le bouton **Recheck product fit** envoie `POST /market/{id}/audience/map` avec
 `mode=reassess` et le même périmètre. Il conserve la liste, les noms, les situations,
 les preuves et leur date de lecture. Une seule étape modèle fermée réévalue les
@@ -499,6 +531,6 @@ une vraie nouvelle carte.
 Dans l’audit, enregistrer `audience_map_options={"mode":"reassess"}` dans le cas
 et lancer `map --revision product-fit-only`. Conserver la première audience
 initiale exacte ; ne pas appeler select-first pour choisir une audience plus facile.
-La nouvelle carte versionnée peut changer les références de sa définition : relancer
-alors normalement la recherche de ce même segment, puis son dossier. Garder les
-anciennes versions et leurs preuves ; ne pas réécrire leurs IDs en base.
+Après la réévaluation, relancer le dossier de ce même segment. Relancer la
+recherche si l’identité, la situation ou le périmètre a changé. Garder les
+anciennes versions et leurs preuves avec leurs références d’origine.

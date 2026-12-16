@@ -22,12 +22,13 @@ from app.knowledge.artifacts import (
     Provenance,
     Segment,
 )
-from app.knowledge.ledger import EvidenceLedger, EvidenceStrength
+from app.knowledge.ledger import EvidenceLedger, EvidenceStrength, context_of
 from app.market.audience_research import (
     AudienceProblem,
     AudienceResearch,
     BuyerPhrase,
     EvidenceReference,
+    ReportedMethod,
     SourcedObservation,
     interpretation_reversal,
     review_research_interpretations,
@@ -45,7 +46,7 @@ from app.market.relevance import (
     RelevanceStatus,
     claim_identity,
 )
-from app.marketing.briefs import BuyerTrigger
+from app.marketing.briefs import BuyerSwitchContext, BuyerTrigger
 from app.models.market import AudienceResearchRow
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
@@ -112,6 +113,7 @@ class IntelligenceProblem(BaseModel):
     corroboration: int = 0
     cost: str = ""
     review_notes: list[str] = Field(default_factory=list)
+    current_method: ReportedMethod | None = None
 
 
 class IntelligencePhrase(BaseModel):
@@ -130,6 +132,7 @@ class IntelligenceFit(BaseModel):
     problem_id: str
     verdict: FitVerdict
     evidence_ids: list[str] = Field(default_factory=list)
+    blocked_by: list[str] = Field(default_factory=list)
     caveat: str = ""
     why: str = ""
     materiality_basis: str = ""
@@ -193,6 +196,7 @@ class CampaignIntelligence(BaseModel):
     eligible_subsegment: str = ""
     scope_constraints: list[str] = Field(default_factory=list)
     scope_workflow_steps: list[str] = Field(default_factory=list)
+    purchase_condition_evidence_ids: list[str] = Field(default_factory=list)
     recommended_next_action: str = ""
     allowed_claims: list[str] = Field(default_factory=list)
     allowed_evidence_ids: list[str] = Field(default_factory=list)
@@ -235,6 +239,28 @@ class CampaignIntelligence(BaseModel):
             and "Review required" not in item.inference_basis
             and "Historical sources" not in item.inference_basis
         }
+
+    def switch_context_for(self, problem_ids: list[str], evidence_ids: list[str]) -> BuyerSwitchContext | None:
+        if not self.research_loaded or not self.dossier_current or len(problem_ids) != 1:
+            return None
+        problem = next((item for item in self.problems if item.id == problem_ids[0]), None)
+        if problem is None or problem.grounding != Grounding.GROUNDED or problem.current_method is None:
+            return None
+        friction = next((ref for ref in problem.evidence if ref.source_id == problem.current_method.use.source_id
+                         and ref.quote.strip()), None)
+        if friction is None:
+            return None
+        supporting = set(evidence_ids) & set(self.allowed_evidence_ids) - set(self.forbidden_evidence_ids)
+        if not any(
+            fit.problem_id == problem.id and not fit.blocked_by
+            and fit.verdict in {FitVerdict.ADDRESSED, FitVerdict.SOLVED}
+            and supporting.intersection(fit.evidence_ids)
+            for fit in self.problem_fits
+        ):
+            return None
+        return BuyerSwitchContext(
+            current_method=problem.current_method, reported_friction=problem.statement, friction_evidence=friction,
+        )
 
     def render_for_strategy(self) -> str:
         """Compact and deterministic; source pages and the full ledger stay out."""
@@ -1001,6 +1027,21 @@ def _add_dossier(
             recommendation.forbidden_capability_ids
         )
         context.forbidden_evidence_ids = list(recommendation.forbidden_evidence_ids)
+        if context.dossier_current:
+            conditions = list(dossier.defining_need_fit.setup_conditions) if dossier.defining_need_fit else []
+            if context.first_email_scope_applied:
+                conditions.extend(context.scope_workflow_steps)
+            refs = set(re.findall(r"\b[A-Z]+\d+\b", " ".join(conditions)))
+            licensed = refs & set(context.allowed_evidence_ids) - set(context.forbidden_evidence_ids)
+            context.purchase_condition_evidence_ids = [
+                saved.id for saved in dossier.evidence if saved.id in licensed
+                and (entry := ledger.get(saved.id)) is not None
+                and (entry.verbatim, entry.source) == (saved.verbatim, saved.source)
+                and entry.verbatim.strip() and entry.source.strip()
+                and (terms := context_of(entry)).claim_scope == "offer"
+                and terms.verification == "quote_verified_in_material"
+                and terms.source_kind in {"official_documentation", "vendor_statement"}
+            ]
         context.claim_contract = recommendation.claim_contract
         if recommendation.claim_contract is None:
             # A V2 dossier persisted before the contract existed. Its two lists
@@ -1071,6 +1112,7 @@ def _add_dossier(
                 problem_id=fit.problem_id,
                 verdict=fit.verdict,
                 evidence_ids=evidence_ids,
+                blocked_by=fit.blocked_by,
                 caveat=_compact(fit.caveat),
                 why=_compact(fit.why),
                 materiality_basis=_compact(fit.materiality_basis),
@@ -1140,6 +1182,7 @@ def _problem(item: AudienceProblem) -> IntelligenceProblem:
         corroboration=item.corroboration,
         cost=_compact(item.cost),
         review_notes=list(item.review_notes),
+        current_method=item.current_method,
     )
 
 

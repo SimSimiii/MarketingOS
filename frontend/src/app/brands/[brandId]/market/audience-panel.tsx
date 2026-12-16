@@ -8,11 +8,14 @@ import { BrandDisclosure, BrandSectionHeader } from "../../brand-ui";
 import { ExpandableText } from "@/components/expandable-text";
 import { Input } from "@/components/ui/input";
 import { ProspectSearchDialog } from "./prospect-search-dialog";
+import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
+import type { ApiSchemas } from "@/lib/api-schema";
 import { cn } from "@/lib/utils";
 import type {
   AudienceDefinition,
@@ -25,6 +28,7 @@ import type {
   Contact,
   ContractClaim,
   MappedSegment,
+  MarketJob,
   MapOptions,
   Prospect,
   ProductCapabilityProfile,
@@ -142,6 +146,32 @@ function ResearchResult({ research }: { research: AudienceResearch }) {
                   {problem.corroboration === 1 ? "" : "s"}
                   <ResearchEvidenceLinks evidence={problem.evidence} research={research} />
                   {problem.cost && <span> · {problem.cost}</span>}
+                  {problem.current_method && (
+                    <div className="mt-1 space-y-1">
+                      <p>
+                        <span className="font-medium text-foreground/70">Reported method</span>{" "}
+                        <q>{problem.current_method.use.quote}</q>
+                        <ResearchEvidenceLinks evidence={[problem.current_method.use]} research={research} />
+                      </p>
+                      {problem.current_method.advantage && (
+                        <p>
+                          <span className="font-medium text-foreground/70">What the buyer values</span>{" "}
+                          <q>{problem.current_method.advantage.quote}</q>
+                          <ResearchEvidenceLinks evidence={[problem.current_method.advantage]} research={research} />
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {!!problem.importance_signals?.length && (
+                    <ul className="mt-1 list-disc space-y-1 pl-5">
+                      {problem.importance_signals.map((signal) => (
+                        <li key={signal.kind}>
+                          {signal.observation}
+                          <ResearchEvidenceLinks evidence={[signal.evidence]} research={research} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {!!problem.review_notes?.length && <p className="mt-1 text-amber-300">{problem.review_notes.join(" ")}</p>}
                 </li>
               ))}
@@ -905,6 +935,23 @@ function DossierResult({
           </div>
         )}
 
+        {!!dossier.value_propositions?.length && (
+          <div>
+            <p className="font-medium text-foreground/80">Documented buyer outcomes</p>
+            <ul className="mt-1 space-y-2">
+              {dossier.value_propositions.map((value) => (
+                <li key={value.problem_id || value.buyer_outcome}>
+                  <p>{value.buyer_outcome}</p>
+                  {value.conditions?.map((condition) => <p key={condition}>{condition}</p>)}
+                  {value.evidence_ids?.map((id) => (
+                    <DossierEvidenceReference key={id} evidence={evidence.get(id)} />
+                  ))}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {BAND_ORDER.map((band) => {
           const items = dossier.ranked_relevance.filter((item) => item.band === band);
           if (items.length === 0) return null;
@@ -1130,16 +1177,21 @@ function AudienceField({
 function AudienceForm({
   brandId,
   initial,
+  suggestion,
   onSaved,
   onCancel,
 }: {
   brandId: string;
   initial?: MappedSegment;
-  onSaved: () => void;
+  suggestion?: ApiSchemas["AudienceDraftSuggestion"];
+  onSaved: (segment: MappedSegment) => void;
   onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<AudienceDraft>(
-    initial ? draftOf(initial) : EMPTY_DRAFT,
+    initial ? draftOf(initial) : suggestion ? {
+      ...EMPTY_DRAFT, name: suggestion.name, organization: suggestion.organization,
+      workflow: suggestion.workflow, need: suggestion.need, trigger: suggestion.trigger ?? "",
+    } : EMPTY_DRAFT,
   );
   const [saving, setSaving] = useState(false);
   const editing = Boolean(initial);
@@ -1174,7 +1226,7 @@ function AudienceForm({
           description: saved.researchability_reasons.join(" "),
         });
       }
-      onSaved();
+      onSaved(saved);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Could not save that audience",
@@ -1186,6 +1238,9 @@ function AudienceForm({
 
   return (
     <form onSubmit={submit} className="space-y-4">
+      {suggestion && (
+        <p className="text-sm text-muted-foreground">Review the suggested audience and correct anything that changes who you want to reach.</p>
+      )}
       <div className="space-y-3">
         <AudienceField
           label="Call them"
@@ -1196,7 +1251,7 @@ function AudienceForm({
             value={draft.name}
             maxLength={120}
             disabled={saving || editing}
-            placeholder="Shopify warranty desks"
+            placeholder="Parents dealing with a car seat spill"
             onChange={set("name")}
           />
         </AudienceField>
@@ -1208,48 +1263,51 @@ function AudienceForm({
         )}
         <AudienceField
           label="Who they are"
-          hint="A situation, not a category. Not “e-commerce”."
+          hint={suggestion?.clarify_field === "organization" ? suggestion.clarification : undefined}
         >
           <input
             className={FIELD_CLASS}
             value={draft.organization}
             maxLength={400}
             disabled={saving}
-            placeholder="three-person Shopify stores selling refurbished laptops"
+            placeholder="Parents who use a child car seat most days"
             onChange={set("organization")}
           />
         </AudienceField>
         <AudienceField
           label="What they are doing when this matters"
-          hint="The work the problem happens inside."
+          hint={suggestion?.clarify_field === "workflow" ? suggestion.clarification : undefined}
         >
           <input
             className={FIELD_CLASS}
             value={draft.workflow}
             maxLength={400}
             disabled={saving}
-            placeholder="answering warranty questions by hand out of a shared inbox"
+            placeholder="Cleaning a milk spill from a child car seat"
             onChange={set("workflow")}
           />
         </AudienceField>
-        <AudienceField label="What they need to change about it">
+        <AudienceField label="What they need to change about it"
+          hint={suggestion?.clarify_field === "need" ? suggestion.clarification : undefined}>
           <input
             className={FIELD_CLASS}
             value={draft.need}
             maxLength={400}
             disabled={saving}
-            placeholder="cut the time each warranty ticket takes"
+            placeholder="Remove the smell from the seat they still need"
             onChange={set("need")}
           />
         </AudienceField>
+        {suggestion?.trigger && (
+          <AudienceField label="What starts them looking">
+            <input className={FIELD_CLASS} value={draft.trigger} maxLength={400} disabled={saving} onChange={set("trigger")} />
+          </AudienceField>
+        )}
       </div>
 
-      <div className="space-y-3 rounded-xl bg-white/[0.02] p-3 ring-1 ring-white/[0.06]">
-        <p className="text-xs text-muted-foreground">
-          These two are what a research pass spends its search on. Leave them empty
-          and this saves anyway — it just cannot be researched or prospected until
-          somebody fills them in.
-        </p>
+      <details className="space-y-3 rounded-xl border p-3">
+        <summary className="cursor-pointer text-sm font-medium">Research hints (optional)</summary>
+        <p className="text-xs text-muted-foreground">MarketingOS can look for sources using the situation above. Add a clue if you know one. A prospect search requires an observable signal and a specific venue.</p>
         <AudienceField
           label="How you recognise one from the outside"
           hint="One per line. Something you could look at without asking them."
@@ -1259,27 +1317,24 @@ function AudienceForm({
             rows={2}
             value={draft.signals}
             disabled={saving}
-            placeholder="their storefront has a published warranty page with an email address"
+            placeholder="A parent asks how to remove a sour milk smell from the seat"
             onChange={set("signals")}
           />
         </AudienceField>
         <AudienceField
-          label="Where they are findable in bulk"
-          hint={
-            "One per line. A named directory, register or exhibitor list — " +
-            "“LinkedIn” on its own is refused."
-          }
+          label="Where to look"
+          hint="One named community, review site or directory per line."
         >
           <textarea
             className={FIELD_CLASS}
             rows={2}
             value={draft.where}
             disabled={saving}
-            placeholder="Shopify app store reviews for warranty apps"
+            placeholder="A parenting forum with discussions about child car seat cleaning"
             onChange={set("where")}
           />
         </AudienceField>
-      </div>
+      </details>
 
       <details className="rounded-lg border p-3">
         <summary className="cursor-pointer text-sm font-medium">
@@ -1337,7 +1392,7 @@ function AudienceForm({
               onChange={set("why_them")}
             />
           </AudienceField>
-          <AudienceField label="What starts them looking">
+          {!suggestion?.trigger && <AudienceField label="What starts them looking">
             <input
               className={FIELD_CLASS}
               value={draft.trigger}
@@ -1345,7 +1400,7 @@ function AudienceForm({
               disabled={saving}
               onChange={set("trigger")}
             />
-          </AudienceField>
+          </AudienceField>}
           <AudienceField label="The line to open on">
             <input
               className={FIELD_CLASS}
@@ -1415,7 +1470,7 @@ function AudienceForm({
 
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" disabled={!ready || saving}>
-          {saving ? "Saving…" : editing ? "Save changes" : "Add audience"}
+          {saving ? "Saving…" : editing ? "Save changes" : suggestion ? "Confirm audience" : "Add audience"}
         </Button>
         <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={onCancel}>
           Cancel
@@ -1434,12 +1489,44 @@ function AudienceAdder({
   brandId,
   defaultOpen,
   onSaved,
+  onDraft,
+  draftJob,
+  busy,
 }: {
   brandId: string;
   defaultOpen: boolean;
-  onSaved: () => void;
+  onSaved: (segment: MappedSegment) => void;
+  onDraft: (description: string) => Promise<MarketJob>;
+  draftJob: MarketJob | null;
+  busy: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [description, setDescription] = useState("");
+  const [manual, setManual] = useState(false);
+  const [requestedAt, setRequestedAt] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const matchingJob = requestedAt && draftJob && Date.parse(draftJob.started_at) >= Date.parse(requestedAt)
+    ? draftJob : null;
+  const suggestion = matchingJob?.audience_draft ?? undefined;
+
+  function close() {
+    setOpen(false);
+    setManual(false);
+    setDescription("");
+    setRequestedAt(null);
+    setError("");
+  }
+
+  async function suggest(event: React.FormEvent) {
+    event.preventDefault();
+    setError("");
+    try {
+      const started = await onDraft(description.trim());
+      setRequestedAt(started.started_at);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not draft this audience.");
+    }
+  }
 
   if (!open) return <div className="flex flex-wrap items-center justify-between gap-3 px-1 py-1"><p className="text-xs text-muted-foreground">Know another buyer group? Add it to this map.</p><Button size="sm" variant="outline" onClick={() => setOpen(true)}>Add an audience</Button></div>;
 
@@ -1449,27 +1536,39 @@ function AudienceAdder({
         <div>
           <CardTitle className="text-base">Add an audience yourself</CardTitle>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Add a buyer group you know. It stays on your map through every rescan.
+            Describe the buyer and the situation that brings them to your offer.
           </p>
         </div>
-        {!open && (
-          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-            Add an audience
-          </Button>
-        )}
       </CardHeader>
-      {open && (
-        <CardContent>
+      <CardContent>
+        {manual || suggestion ? (
           <AudienceForm
+            key={suggestion ? requestedAt : "manual"}
             brandId={brandId}
-            onSaved={() => {
-              setOpen(false);
-              onSaved();
+            suggestion={suggestion}
+            onSaved={(saved) => {
+              close();
+              onSaved(saved);
             }}
-            onCancel={() => setOpen(false)}
+            onCancel={() => { setRequestedAt(null); setManual(false); }}
           />
-        </CardContent>
-      )}
+        ) : (
+          <form onSubmit={(event) => void suggest(event)} className="space-y-3">
+            <AudienceField label="Who do you want to reach?">
+              <Textarea rows={2} maxLength={1200} value={description} disabled={busy}
+                placeholder="Parents whose child’s car seat still smells after a milk spill and who need it for daily trips."
+                onChange={(event) => setDescription(event.target.value)} />
+            </AudienceField>
+            {matchingJob?.state === "running" && <p role="status" className="text-sm">Drafting your audience…</p>}
+            {(error || matchingJob?.state === "failed") && <p role="alert" className="text-sm text-red-300">{error || matchingJob?.error}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" type="submit" disabled={busy || description.trim().length < 8}>Draft audience</Button>
+              <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setManual(true)}>Enter details myself</Button>
+              <Button size="sm" type="button" variant="ghost" onClick={close}>Cancel</Button>
+            </div>
+          </form>
+        )}
+      </CardContent>
     </Card>
   );
 }
@@ -1516,6 +1615,11 @@ function SegmentCard({
   const [confirming, setConfirming] = useState(false);
   const [removing, setRemoving] = useState(false);
   const mine = segment.added_by === "user";
+  const readiness = relevance?.status === "current" ? relevance.dossier?.recommendation?.readiness : null;
+  const canPrepare = readiness === "GO" || readiness === "GO_NARROW";
+  const canRetryResearch = readiness === "DISCOVERY_ONLY" && research
+    && (mine || !research.situation || !research.problems.length);
+  const blockedReasons = relevance?.dossier?.recommendation?.reasons ?? [];
 
   async function remove() {
     setRemoving(true);
@@ -1559,7 +1663,7 @@ function SegmentCard({
         <button type="button" onClick={onSelect} aria-pressed={selected} title="Filter organisations by this audience" className="min-w-0 flex-1 space-y-1 rounded text-left focus-visible:outline-2 focus-visible:outline-ring">
           <CardTitle className="text-base">{segment.name}</CardTitle>
           <p className="text-xs text-muted-foreground">
-            {KIND_LABELS[segment.kind] ?? segment.kind}
+            {mine ? "Your audience hypothesis" : KIND_LABELS[segment.kind] ?? segment.kind}
             {segment.population ? ` · Population: ${segment.population}` : ""}
           </p>
         </button>
@@ -1674,7 +1778,7 @@ function SegmentCard({
               )}
             >
               <p className="font-medium text-foreground">
-                {segment.researchable ? "Worth researching" : "Do not spend research here yet"}
+                {segment.researchable ? "Ready for audience research" : "Add a more specific situation before researching"}
               </p>
               <ul className="mt-1 space-y-0.5">
                 {segment.researchability_reasons.map((reason) => (
@@ -1723,6 +1827,19 @@ function SegmentCard({
           </div>}
         </div>
 
+        {canPrepare && (
+          <NewCampaignDialog
+            acquisitionOnly
+            prefill={{ brandId, audienceSegment: segment.name }}
+            trigger={<Button size="sm" disabled={busy}>Prepare an email for this audience</Button>}
+          />
+        )}
+        {canRetryResearch && (
+          <div className="space-y-2 rounded-md border border-amber-500/30 p-3 text-xs text-amber-200">
+            {blockedReasons[1] && <p>{blockedReasons[1]}</p>}
+            <p>If the sources describe a different buyer, situation or market, research this audience again to check the fit.</p>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <Button size="sm" variant="ghost" onClick={onSelect}>View organisations · {prospects}</Button>
           <div className="flex flex-wrap gap-2">
@@ -1782,7 +1899,7 @@ function SegmentCard({
               relevance.dossier?.defining_need_fit?.decision_gaps?.length
             ) && (
               <Button size="sm" variant="outline" disabled={busy}
-                title="Verify missing product facts in official sources, then rebuild this dossier. Up to three model calls."
+                title="Verify missing product facts in official sources and rebuild this dossier. May include a product-fit reassessment. Up to four model calls."
                 onClick={() => onDossier(true, true)}>
                 Verify product gaps
               </Button>
@@ -1797,7 +1914,7 @@ function SegmentCard({
               }
               onClick={onResearch}
             >
-              {busy ? "Working…" : research ? "Refresh research" : "Research audience"}
+              {busy ? "Working…" : canRetryResearch ? "Research this audience again" : research ? "Refresh research" : "Research audience"}
             </Button>
             <Button
               size="sm"
@@ -1951,6 +2068,8 @@ export function AudiencePanel({
   onProspect,
   onResearch,
   onDossier,
+  onDraft,
+  draftJob,
   busy,
   runningKind,
 }: {
@@ -1961,6 +2080,8 @@ export function AudiencePanel({
   onProspect: (segment: string) => void;
   onResearch: (segment: string) => void;
   onDossier: (segment: string, rebuild: boolean, verifyProductGaps?: boolean) => void;
+  onDraft: (description: string) => Promise<MarketJob>;
+  draftJob: MarketJob | null;
   busy: boolean;
   runningKind: string | null;
 }) {
@@ -1968,6 +2089,7 @@ export function AudiencePanel({
   const [view, setView] = useState<"audiences" | "organisations">("audiences");
   const [organisationQuery, setOrganisationQuery] = useState("");
   const [priority, setPriority] = useState("all");
+  const [savedAudience, setSavedAudience] = useState<string | null>(null);
   const [rows, setRows] = useState(audience.prospects);
   const [selected, setSelected] = useState<string | null>(null);
   const [prospectAudience, setProspectAudience] = useState<MappedSegment | null>(null);
@@ -1998,7 +2120,7 @@ export function AudiencePanel({
   const segments = demand?.segments.filter((segment) => {
     const matchesText = [segment.name, segment.who, segment.organization, segment.need, segment.kind].join(" ").toLowerCase().includes(query.trim().toLowerCase());
     return matchesText && (priority === "all" || segment.assessment.priority === priority);
-  }) ?? [];
+  }).sort((left, right) => Number(right.name === savedAudience) - Number(left.name === savedAudience)) ?? [];
   const configuration = <div className="brand-configuration grid items-start gap-3 lg:grid-cols-2">{scopeControls}<CapabilityProfileCard brandId={brandId} initialProfile={audience.capability_profile} /></div>;
   const researchByAudience = useMemo(
     () => new Map(audience.research.map((item) => [item.audience_key, item])),
@@ -2030,6 +2152,13 @@ export function AudiencePanel({
     setRows((current) => current.map((row) => (row.id === updated.id ? updated : row)));
   }
 
+  function showSavedAudience(saved: MappedSegment) {
+    setSavedAudience(saved.name);
+    setQuery("");
+    setPriority("all");
+    refreshPage();
+  }
+
   if (!demand) {
     return (
       <div className="space-y-4">
@@ -2038,7 +2167,10 @@ export function AudiencePanel({
         <AudienceAdder
           brandId={brandId}
           defaultOpen
-          onSaved={() => refreshPage()}
+          onSaved={showSavedAudience}
+          onDraft={onDraft}
+          draftJob={draftJob}
+          busy={busy}
         />
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
@@ -2091,7 +2223,10 @@ export function AudiencePanel({
       <AudienceAdder
         brandId={brandId}
         defaultOpen={false}
-        onSaved={() => refreshPage()}
+        onSaved={showSavedAudience}
+        onDraft={onDraft}
+        draftJob={draftJob}
+        busy={busy}
       />
 
       <div className="space-y-3">
@@ -2109,7 +2244,7 @@ export function AudiencePanel({
             key={segment.name}
             brandId={brandId}
             segment={segment}
-            initiallyExpanded={focusAudience === segment.name}
+            initiallyExpanded={(savedAudience ?? focusAudience) === segment.name}
             selected={selected === segment.name}
             prospects={bySegment.get(segment.name) ?? 0}
             research={researchByAudience.get(audienceKey(segment.name))}

@@ -138,10 +138,13 @@ class ProviderCallError(RuntimeError):
     while a server-side interruption may genuinely clear on retry.
     """
 
-    def __init__(self, message: str, *, retryable: bool, user_message: str = "") -> None:
+    def __init__(
+        self, message: str, *, retryable: bool, user_message: str = "", quota_exhausted: bool = False,
+    ) -> None:
         super().__init__(message)
         self.retryable = retryable
         self.user_message = user_message
+        self.quota_exhausted = quota_exhausted
 
 
 class AIProvider(ABC):

@@ -11,6 +11,8 @@ version: 0.2
 #    CLOUDFRONT_DISTRIBUTION_ID  LandingDistributionId
 #    CONSOLE_APP_URL             where the app lives, e.g. https://app.example.com
 #                                (no trailing slash - the page appends /login)
+#    LANDING_DOMAIN              public hostname, defaults to orqagent.com
+#    PILOT_CONTACT_EMAIL         optional monitored inbox for pilot requests
 #
 #  The bucket is private and served through CloudFront with an OAC. Static
 #  website hosting must stay OFF: that endpoint is public HTTP with no way to
@@ -37,6 +39,31 @@ phases:
           */) echo "ERROR: CONSOLE_APP_URL must not end with a slash." && exit 1 ;;
         esac
       - cd $CODEBUILD_SRC_DIR/landing-page
+      - |
+        python3 - <<'PY'
+        import os
+        import re
+        from pathlib import Path
+        from urllib.parse import quote
+
+        domain = os.environ.get("LANDING_DOMAIN", "orqagent.com")
+        inbox = os.environ.get("PILOT_CONTACT_EMAIL", "")
+        label = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+        hostname = rf"(?:{label}\.)+{label}"
+        if not re.fullmatch(hostname, domain):
+            raise SystemExit("LANDING_DOMAIN must be a public hostname")
+        path = Path("index.html")
+        page = path.read_text(encoding="utf-8").replace("https://orqagent.com/", f"https://{domain}/")
+        if inbox:
+            if not re.fullmatch(rf"[\w.+%-]+@{hostname}", inbox, re.ASCII):
+                raise SystemExit("PILOT_CONTACT_EMAIL must be one email address")
+            address = quote(inbox, safe="@.+-_")
+            link = f'mailto:{address}?subject=MarketingOS%20pilot'
+            page = page.replace("<!-- Pilot request link -->",
+                                f'<p><a class="btn btn-primary" href="{link}">Request a pilot for my brand</a></p>')
+            page = page.replace("<!-- Pilot contact link -->", f'<a href="mailto:{address}">Contact</a>')
+        path.write_text(page, encoding="utf-8")
+        PY
       - sed -i "s|CONSOLE_APP_URL|${CONSOLE_APP_URL}|g" index.html
       # Fail loudly rather than shipping a page whose only call to action is a
       # dead literal string.

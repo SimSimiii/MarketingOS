@@ -11,6 +11,9 @@ at several, on a run where the copy lands first time and on a run where every
 rewrite is bought. If the craft loop gains a step, one of these fails.
 """
 
+import json
+from dataclasses import replace
+
 import pytest
 
 from app.knowledge.compiler import _EVIDENCE_BATCH_CHARS as COMPILER_BATCH_CHARS
@@ -27,6 +30,7 @@ from app.marketing.intelligence import (
     CampaignIntelligenceBundle,
     CampaignIntelligenceTrace,
 )
+from app.marketing.intent import CampaignIntent
 from app.marketing.pipeline import EmailCampaignPipeline
 from app.marketing.policy import PRESETS, ExecutionPolicy, PolicyPreset
 from app.marketing.request import CampaignRequest
@@ -38,6 +42,7 @@ from tests.marketing.conftest import (
     artifacts_fixture,
     campaign_brief,
     default_answers,
+    email_draft,
     make_session,
 )
 from tests.marketing.test_pipeline import build
@@ -51,6 +56,91 @@ def request_for(count: int) -> CampaignRequest:
         request=f"Write me {count} emails that make people buy my note-taking app",
         product_description="A note-taking app for developers",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario,reads,writes,claim_reviews",
+    [("accepted", 2, 2, 2), ("brief", 1, 1, 1), ("unchanged_value", 2, 2, 2),
+     ("source_rejected", 1, 2, 2), ("invalid_read", 1, 1, 1), ("no_rewrite_budget", 1, 1, 1),
+     ("factual_repair", 1, 2, 2), ("reframe", 2, 2, 2), ("reply", 2, 2, 2),
+     ("fixed_reply", 1, 1, 1), ("web_cta", 1, 1, 1)],
+)
+async def test_guided_buyer_review_and_targeted_rewrite_stay_within_the_forecast(
+    scenario, reads, writes, claim_reviews,
+):
+    policy = PRESETS["fast"].model_copy(update={"max_revisions": 0}) if scenario == "no_rewrite_budget" else PRESETS["fast"]
+    request = replace(request_for(1), intent=CampaignIntent(objective="acquisition", own_offer_acquisition=True))
+    reply = scenario in {"reply", "fixed_reply"}
+    starting_ask = "How do you write release notes?" if reply else "Start the trial"
+    revised_ask = "Do you draft release notes from commits today?" if reply else "Buy now"
+    planned = json.loads(campaign_brief(1))
+    if reply:
+        planned["emails"][0].update(destination_kind="reply", call_to_action=starting_ask)
+    if scenario == "fixed_reply":
+        request = replace(request, request=f'{request.request}. End with exactly "{starting_ask}"')
+    provider = RoleScriptedProvider({"strategist": json.dumps(planned)})
+    original = "Product update"
+    improved = "Draft release notes from commits"
+    original_draft = email_draft(subject=original, cta=starting_ask)
+    new_body = ("Draft note-ready summaries from commits before reviewing the release."
+                if scenario == "reframe" else "An unrelated body change.")
+    rewritten_draft = email_draft(subject=improved, cta=revised_ask, body=new_body)
+    provider.push("email_writer", original_draft, revised_ask if reply else rewritten_draft)
+    concern = json.dumps({
+        "route": "copy", "field": "subject", "finding": "The subject obscures the job.",
+        "suggestion": "Name release notes in the subject.",
+    })
+    if scenario == "brief":
+        provider.push("buyer_reader", '{"route":"brief","finding":"The buyer needs an example.","suggestion":"Find a relevant example in the offer material."}')
+    elif scenario == "reframe":
+        provider.push("buyer_reader", json.dumps({
+            "route": "reframe", "finding": "The example stops before the useful result.",
+            "suggestion": "Show drafting and reviewing the same release notes.",
+        }), '{"route":"keep","finding":"The example now leads to a decision."}')
+    elif reply or scenario == "web_cta":
+        provider.push("buyer_reader", json.dumps({
+            "route": "copy", "field": "call_to_action", "finding": "The question asks for too much.",
+            "suggestion": "Ask about the specific way the prospect uses commits.",
+        }), '{"route":"keep","finding":"The question is now specific and easy to answer."}')
+    elif scenario == "invalid_read":
+        provider.push("buyer_reader", "invalid JSON")
+    else:
+        provider.push("buyer_reader", concern, concern if scenario == "unchanged_value"
+                      else '{"route":"keep","finding":"The subject now names the job."}')
+    if scenario == "source_rejected":
+        provider.review("", "The new subject introduces an unsupported claim.")
+    elif scenario == "factual_repair":
+        provider.queues["email_writer"].clear()
+        provider.push("email_writer", email_draft(subject="A guaranteed result"), original_draft)
+        provider.review("The first draft introduces an unsupported claim.", "")
+
+    pipeline, _ = build(provider, policy)
+    result = await pipeline.run(request)
+    assert result.report.healthy
+    outcome = result.outcomes[0]
+    assert outcome.email.subject == (improved if scenario in {"accepted", "reframe"} else original)
+    assert outcome.email.call_to_action == (revised_ask if scenario == "reply" else starting_ask)
+    if scenario == "reframe":
+        assert outcome.email.body == new_body
+    assert "unrelated body change" not in outcome.email.body
+    assert provider.calls_by_role["blind_reader"] == reads
+    assert provider.calls_by_role["email_writer"] == writes
+    assert provider.calls_by_role["claim_reviewer"] == claim_reviews
+    assert provider.calls_by_role["strategist"] == 1
+    if scenario == "reply":
+        initial, targeted = provider.requests_for("email_writer")
+        assert "Assigned evidence" in initial.system_prompt
+        assert "Approved email" in targeted.system_prompt
+        assert len(targeted.system_prompt) < len(initial.system_prompt)
+    assert all(not call.tools and "no sources, campaign plan or web access" in call.system_prompt
+               for call in provider.requests_for("blind_reader"))
+    assert [call.role for call in provider.requests].index("blind_reader") > [
+        call.role for call in provider.requests
+    ].index("claim_reviewer")
+    assert bool(result.report.emails[0].unresolved) == (scenario not in {"accepted", "reframe", "reply"})
+    estimate = forecast(policy, request.deliverable_contract(), knowledge_reused=True, guided_acquisition=True)
+    assert estimate.low <= len(provider.requests) <= estimate.high
 
 
 async def calls_made(preset: PolicyPreset, count: int, rewriting: bool) -> int:

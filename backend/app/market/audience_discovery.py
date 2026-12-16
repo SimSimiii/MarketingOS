@@ -318,25 +318,34 @@ class ProductFitBindings(BaseModel):
 
 async def reassess_product_fit(
     session: ModelSession, previous: DemandMap, profile: ProductCapabilityProfile,
-    *, progress: Callable[[str], None] = lambda _: None,
+    *, progress: Callable[[str], None] = lambda _: None, audience: str | None = None,
 ) -> DemandMap:
     """Rebind existing buyer workflows without buying a new market search."""
     current = previous.model_copy(deep=True)
     known = {item.id for item in profile.capabilities}
-    if previous.product_fingerprint == product_fingerprint(profile) and all(
+    fingerprint = product_fingerprint(profile)
+    candidates = current.segments if audience is None else [
+        item for item in current.segments if fold(item.name) == fold(audience)
+    ]
+    if not candidates:
+        return current_map(current, profile)
+    if previous.product_fingerprint == fingerprint and all(
         item.definition.required_product_capabilities
         and set(item.definition.required_product_capabilities) <= known
         for item in current.segments
     ):
         return current_map(current, profile)
-    progress("Rechecking product fit for the same audiences; market evidence is retained")
+    if audience is None:
+        progress("Rechecking product fit for the same audiences; market evidence is retained")
+    else:
+        progress(f"Rechecking product fit for {audience}; market evidence is retained")
     answer = await session.structured(
         role=CARTOGRAPHER_ROLE_ID, tier=ModelTier.DEEP,
         template="audience_product_fit",
         variables={
             "candidates": "\n".join(
                 f"Candidate {index}: {item.model_dump_json()}"
-                for index, item in enumerate(current.segments)
+                for index, item in enumerate(candidates)
             ),
             "capabilities": profile.model_dump_json(),
         },
@@ -346,13 +355,13 @@ async def reassess_product_fit(
     processed: set[int] = set()
     for binding in answer.candidates:
         index = binding.candidate_id
-        if index >= len(current.segments) or index in processed:
+        if index >= len(candidates) or index in processed:
             continue
         processed.add(index)
         ids = list(dict.fromkeys(binding.required_product_capabilities))
         if not ids or not set(ids) <= known or not binding.reason.strip():
             continue
-        segment = current.segments[index]
+        segment = candidates[index]
         segment.definition = segment.definition.model_copy(update={"required_product_capabilities": ids})
         segment.assessment.reasons = [
             reason for reason in segment.assessment.reasons
@@ -362,7 +371,11 @@ async def reassess_product_fit(
     for segment in current.segments:
         product_check(segment, profile)
         rank_assessment(segment)
-    current.product_fingerprint = product_fingerprint(profile)
+    if audience is None:
+        current.product_fingerprint = fingerprint
+        current.product_fit_reassessments = {}
+    else:
+        current.product_fit_reassessments[fold(audience)] = fingerprint
     current.options = current.options.model_copy(update={"mode": "reassess"})
     current.mapped_at = datetime.now(UTC)
     current.validation_note = (
@@ -370,6 +383,11 @@ async def reassess_product_fit(
         "Audience identities and market evidence are retained; market sources were not refetched."
     )
     return current
+
+
+def has_invalidated_product_references(segment: AudienceSegment, profile: ProductCapabilityProfile) -> bool:
+    requirements = [profile.state_of(key) for key in segment.definition.required_product_capabilities]
+    return CapabilityState.UNKNOWN in requirements and CapabilityState.UNSUPPORTED not in requirements
 
 
 def identity(segment: AudienceSegment) -> str:

@@ -11,7 +11,7 @@ from sqlmodel import Session, col, select
 from app.ai.base import AIProvider
 from app.ai.model_router import ModelRouter
 from app.ai.roles import WILDCARD_ROLE
-from app.core.config import PROMPTS_DIR
+from app.core.config import PROMPTS_DIR, get_settings
 from app.ingestion.loaders.site_identity import picture_on
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.corpus import SourceCorpus
@@ -26,6 +26,7 @@ from app.market.store import (
     merge_proof,
     prospect_qualification,
 )
+from app.marketing.acquisition import AcquisitionChoice
 from app.marketing.briefs import CampaignBrief, EmailBrief
 from app.marketing.cancellation import CancellationToken
 from app.marketing.craft import EmailVersion
@@ -136,12 +137,16 @@ class _DbKnowledgeGateway(KnowledgeGateway):
         self._documents = self._store.source_documents(self._scope)
         self._corpus: SourceCorpus | None = None
         self._market = MarketStore(session) if campaign.brand_id is not None else None
+        self.saved_learnings: str | None = None
+        self.reuse_sources = False
 
     @property
     def scope(self) -> ArtifactScope:
         return self._scope
 
     async def prepare_sources(self) -> None:
+        if self.reuse_sources:
+            return
         from app.services.knowledge_service import KnowledgeService
 
         await KnowledgeService(self._session).refresh_web_sources(self._scope)
@@ -293,6 +298,8 @@ class _DbKnowledgeGateway(KnowledgeGateway):
         spends its attention on history instead of on this campaign, and the
         newest report already carries forward the gaps that survived.
         """
+        if self.saved_learnings is not None:
+            return self.saved_learnings
         executions = CampaignExecutionRepository(self._session)
         campaigns = [self._campaign]
         if self._campaign.brand_id is not None:
@@ -837,6 +844,7 @@ class CampaignOrchestrator:
         campaign: Campaign,
         execution: CampaignExecution,
         cancel_token: CancellationToken | None = None,
+        resume_from: dict | None = None,
     ) -> CampaignExecution:
         emitter = self._emitter_for(execution.id)
         observer = _PersistenceObserver(self, execution, emitter)
@@ -846,6 +854,17 @@ class CampaignOrchestrator:
         )
         events = EventBus()
         _bridge_runtime_events(events, emitter)
+        settings = get_settings()
+        resumable = settings.ai_billing == "subscription" and not settings.credit_billing_enabled and not campaign.channel
+        knowledge = _DbKnowledgeGateway(self._session, campaign)
+        if resumable:
+            knowledge.saved_learnings = (
+                resume_from["prior_learnings"] if resume_from is not None else knowledge.prior_learnings()
+            )
+        if resume_from is not None:
+            knowledge.reuse_sources = True
+            policy = policy.model_copy(update={"force_recompile": False})
+            observer.on_phase("resume", "Resuming generation with the saved sources and completed work.")
 
         session = ModelSession(
             provider=self._ai_provider,
@@ -854,10 +873,11 @@ class CampaignOrchestrator:
             model_router=ModelRouter(_resolve_overrides(policy, campaign)),
             execution_id=str(execution.id),
             on_call=observer.record_call,
+            replay=(resume_from or {}).get("responses", {}) if resumable else None,
         )
         pipeline = EmailCampaignPipeline(
             session=session,
-            knowledge=_DbKnowledgeGateway(self._session, campaign),
+            knowledge=knowledge,
             policy=policy,
             observer=observer,
             cancel_token=cancel_token,
@@ -886,6 +906,8 @@ class CampaignOrchestrator:
             channel=LinkedInChannel.model_validate(campaign.channel) if campaign.channel else None,
             steering=CampaignSteering.model_validate(campaign.steering) if campaign.steering else None,
             email_tier=campaign_tier(campaign),
+            acquisition_argument=AcquisitionChoice.model_validate(selected_argument)
+            if (selected_argument := (execution.recommendation_snapshot or {}).get("acquisition_argument")) else None,
         )
 
         try:
@@ -920,7 +942,18 @@ class CampaignOrchestrator:
 
         emitter.current_step = None
         self._persist_assets(campaign, execution, result, observer)
-        self._finalize(execution, result)
+        quota_checkpoint = None
+        buyer_edit_paused = any(outcome.buyer_review_interrupted for outcome in result.outcomes)
+        if (resumable and session.quota_message
+                and (result.status == "provider_unavailable" or buyer_edit_paused)):
+            quota_checkpoint = {
+                "message": session.quota_message,
+                "role": session.quota_role,
+                "responses": session.completed_responses,
+                "prior_learnings": knowledge.saved_learnings,
+                "campaign_updated_at": campaign.updated_at.isoformat(),
+            }
+        self._finalize(execution, result, quota_checkpoint=quota_checkpoint)
         emitter.emit(
             "execution_finished",
             f"Campaign run finished: {result.status}",
@@ -979,6 +1012,7 @@ class CampaignOrchestrator:
                         "semantic_review": outcome.best.gates.semantic_review,
                         "affiliate_link_missing": outcome.selected_brief.affiliate_purchase and not campaign.cta_url,
                         "acquisition_link_missing": outcome.selected_brief.own_offer_acquisition
+                        and outcome.selected_brief.destination_kind == "web"
                         and not outcome.selected_brief.next_step_url,
                         "revisions": len(outcome.versions) - 1,
                         "single_idea": outcome.selected_brief.single_idea,
@@ -1116,7 +1150,9 @@ class CampaignOrchestrator:
             unsubscribe_url=brand.unsubscribe_url or "",
         )
 
-    def _finalize(self, execution: CampaignExecution, result: CampaignRunResult) -> None:
+    def _finalize(
+        self, execution: CampaignExecution, result: CampaignRunResult, *, quota_checkpoint: dict | None = None,
+    ) -> None:
         if result.status == "cancelled":
             execution.status = ExecutionStatus.CANCELLED
             execution.error_message = result.abort_reason
@@ -1156,6 +1192,8 @@ class CampaignOrchestrator:
         }
         if result.intelligence is not None:
             execution_result["intelligence"] = result.intelligence.model_dump(mode="json")
+        if quota_checkpoint is not None:
+            execution_result["_quota_checkpoint"] = quota_checkpoint
         execution.result = execution_result
         # Every input token the run consumed, cached input included - that is
         # what the user's quota paid for, and recording only the uncached
@@ -1386,6 +1424,8 @@ def build_stepped_pipeline(
         channel=LinkedInChannel.model_validate(campaign.channel) if campaign.channel else None,
         steering=CampaignSteering.model_validate(campaign.steering) if campaign.steering else None,
         email_tier=campaign_tier(campaign),
+        acquisition_argument=AcquisitionChoice.model_validate(selected_argument)
+        if (selected_argument := (execution.recommendation_snapshot or {}).get("acquisition_argument")) else None,
     )
     return pipeline, request, observer
 

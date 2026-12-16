@@ -19,6 +19,7 @@ import logging
 from app.ai.model_router import ModelTier
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.corpus import SourceCorpus
+from app.knowledge.ledger import render_entries
 from app.marketing.briefs import CampaignBrief, EmailBrief, ValueCase
 from app.marketing.email_copy import Email, EmailCopyError, parse_email, render_review
 from app.marketing.exceptions import CraftError
@@ -177,7 +178,13 @@ class EmailWriter:
                 "new payoff or say the reader can evaluate a specific paid feature during an "
                 "unverified trial. Remove unsupported optional prices, quotas or plan details "
                 "and narrow the benefit if necessary. Leave unmentioned optional commercial "
-                "details out of a repair. The blocking findings take precedence over any "
+                "details out of a repair. A blocking finding for an omitted buying condition is "
+                "an instruction to add that condition from its cited evidence. Include an applicable "
+                "area-based charge with its amount and when it applies; a charge within one "
+                "fulfillment option is still required when the finding calls it material. Preserve "
+                "the documented alternative if the finding cites it as a meaningful exception. "
+                "Check the revised email against every blocking finding before submitting. "
+                "The blocking findings take precedence over any "
                 "conflicting detail in the brief or prior draft.\n"
                 "Passages independently supported in the prior draft, with literal citations:\n"
                 + repair.render()
@@ -285,6 +292,21 @@ class EmailWriter:
             task="\n\n".join(sections),
         )
 
+    async def revise_reply(self, draft: Email, brief: EmailBrief, request: CampaignRequest, finding: str) -> Email:
+        response = await self._session.text(
+            role=ROLE_ID, tier=ModelTier.DEEP, template="writer_reply_edit",
+            variables={
+                "request": request.request, "audience": brief.target_audience,
+                "email": render_review(draft), "finding": finding, "steering": brief.steering.render(),
+            },
+            task="Return one revised reply question on one line.",
+        )
+        question = response.strip().removeprefix("CTA:").strip()
+        if (not question.endswith("?") or question.count("?") != 1
+                or len(question) > 240 or len(question.splitlines()) != 1):
+            raise CraftError("The reply edit did not return one question.", role=ROLE_ID)
+        return draft.model_copy(update={"call_to_action": question})
+
     # ------------------------------------------------------------- internals
 
     async def _write(
@@ -316,7 +338,10 @@ class EmailWriter:
             excluded_ids=frozenset(brief.forbidden_evidence_ids),
         )
         slice_ = artifacts.evidence_for_writing(
-            list(dict.fromkeys([*brief.evidence_ids, *brief.next_step_evidence_ids, *(entry.id for entry in action_evidence.entries)])),
+            list(dict.fromkeys([
+                *brief.evidence_ids, *brief.next_step_evidence_ids, *brief.purchase_condition_evidence_ids,
+                *(entry.id for entry in action_evidence.entries),
+            ])),
             brief.objection,
             offering=campaign.orientation,
             excluded_ids=frozenset(brief.forbidden_evidence_ids),
@@ -337,6 +362,32 @@ class EmailWriter:
         if self.corpus is not None:
             proposition_sources.update(destination_excerpts(brief, artifacts, self.corpus))
         evidence = [_evidence_for(brief, artifacts), *offer_sources.values()]
+        purchase_conditions = [
+            entry for ref in brief.purchase_condition_evidence_ids
+            if ref not in brief.forbidden_evidence_ids and (entry := artifacts.evidence.get(ref)) is not None
+        ]
+        if guided and purchase_conditions:
+            evidence.append(
+                "VERIFIED CONDITIONS FOR THE BUYING DECISION\n"
+                "Use the applicable service area when it determines whether the reader can use the offer. "
+                "When a local buyer's location is unknown, make the offer conditional on their address "
+                "being in the documented service area. If the excerpts establish area categories without "
+                "naming a place, use those categories without naming a city or claiming individual eligibility. "
+                "If the service has separate fulfillment choices, attach area-based charges to the "
+                "choice and area they apply to. "
+                "When a service area and its required pickup or delivery fees occur in the "
+                "verified evidence below, put the applicable area, minimum order and fee together "
+                "in a short sentence before the link. Include a verified self-service alternative "
+                "if it lets the buyer avoid the charge. Match any timing to the specific "
+                "fulfillment choice described by the source. "
+                "Include a verified unavoidable charge when it helps the reader decide whether to pursue "
+                "the proposed purchase or service, even if the first step is checking eligibility or "
+                "browsing options. Keep additional charges separate from the repair or purchase price and "
+                "respect the quote's scope, exceptions and user exclusions. Put relevant terms in one short "
+                "note near the decision. Skip optional fees, unrelated plans and unresolved terms. Keep "
+                "these conditions through factual repair when the decision and their support still apply.\n"
+                + render_entries(purchase_conditions)
+            )
         if proposition_sources:
             evidence.append(
                 "Captured excerpts for the chosen proposition. These are source material, "
@@ -344,9 +395,31 @@ class EmailWriter:
             )
             evidence.extend(proposition_sources.values())
         segment = artifacts.audience.match(campaign.reader_segment, campaign.reader)
-        system_prompt = self._session.render(
-            "writer",
-            {
+        compact_reply = bool(
+            guided and intent.own_offer_acquisition and not affiliate
+            and brief.destination_kind == "reply" and not destination
+            and brief.evidence_ids and not brief.purchase_condition_evidence_ids
+        )
+        if compact_reply:
+            selected = (
+                brief.evidence_ids + brief.next_step_evidence_ids + brief.purchase_condition_evidence_ids
+            )
+            excerpts = [
+                entry for ref in dict.fromkeys(selected)
+                if (entry := prompt_artifacts.evidence.get(ref)) is not None
+            ]
+            system_prompt = self._session.render("writer_reply", {
+                "request": request.request,
+                "reader": brief.target_audience or campaign.reader,
+                "offer": _orientation(campaign, prompt_artifacts),
+                "brief": brief.render(for_writer=True),
+                "evidence": render_entries(excerpts),
+                "voice": artifacts.voice.render(),
+                "sender": _sender(request, artifacts),
+                "layout": _layout(request),
+            })
+        else:
+            system_prompt = self._session.render("writer", {
                 "request": request.request,
                 "campaign_intent": request.effective_intent.render() + "\n" + campaign.interpretation,
                 "affiliate_purchase": affiliate,
@@ -374,8 +447,7 @@ class EmailWriter:
                 "voice_notes": campaign.voice_notes or "nothing beyond the brand voice above",
                 "sender": _sender(request, artifacts),
                 "layout": _layout(request),
-            },
-        )
+            })
 
         terms = artifacts.conditions_for_action(
             brief.call_to_action, excluded_ids=frozenset(brief.forbidden_evidence_ids),

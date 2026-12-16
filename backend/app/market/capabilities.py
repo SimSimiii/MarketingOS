@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from enum import StrEnum
 from uuid import UUID
 
@@ -22,7 +23,8 @@ from app.knowledge.ledger import Evidence, EvidenceKind, EvidenceLedger, categor
 from app.knowledge.product_scope import is_product_subject
 from app.knowledge.taxonomy import FactCategory
 
-DERIVATION_VERSION = 3
+DERIVATION_VERSION = 4
+_FIRST_PARTY_SOURCES = {"vendor_statement", "official_documentation"}
 
 
 class CapabilityState(StrEnum):
@@ -259,7 +261,10 @@ def capability_patterns(capability: ProductCapability) -> tuple[str, ...]:
     return tuple(rf"\b{re.escape(term)}\b" for term in dict.fromkeys(terms))
 
 
-def licenses(entry: Evidence, capability: ProductCapability, *, company_name: str = "") -> bool:
+def licenses(
+    entry: Evidence, capability: ProductCapability, *, company_name: str = "",
+    allow_rebound_fact: bool = False,
+) -> bool:
     """Whether this ledger fact is about this capability at all.
 
     The check the editor never had. A capability's state decides whether a
@@ -269,8 +274,10 @@ def licenses(entry: Evidence, capability: ProductCapability, *, company_name: st
     uptime could license guardrails, and did.
     """
     if capability.id.startswith("fact_"):
-        return (capability.id == _fact_id(entry) and capability.label == entry.claim
-                and _product_fact(entry, company_name=company_name))
+        return _product_fact(entry, company_name=company_name) and (
+            (capability.id == _fact_id(entry) and capability.label == entry.claim)
+            or (allow_rebound_fact and _capability_evidence(entry) in capability.evidence)
+        )
     if entry.context and entry.context.source_kind in {"third_party", "vendor_comparison"}:
         return False
     if category_of(entry) in {FactCategory.COMPANY, FactCategory.MARKET, FactCategory.BRAND,
@@ -285,9 +292,36 @@ def licenses(entry: Evidence, capability: ProductCapability, *, company_name: st
     return _matches(entry, capability_patterns(capability))
 
 
-def _fact_id(entry: Evidence) -> str:
+def _legacy_fact_id(entry: Evidence) -> str:
     identity = f"{fold(entry.claim)}\n{fold(entry.verbatim)}"
     return "fact_" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def _fact_proof(entry: Evidence) -> tuple[str, ...]:
+    context = entry.context
+    assert context is not None
+    return (
+        entry.source, entry.document_id or "", str(entry.kind), fold(entry.verbatim),
+        fold(context.subject), fold(context.conditions), fold(context.temporal_scope),
+    )
+
+
+def _fact_id(entry: Evidence) -> str:
+    context = entry.context
+    assert context is not None
+    identity = (*_fact_proof(entry), fold(entry.claim), context.source_kind, fold(context.limitations))
+    return "fact_" + hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:16]
+
+
+def _unique_sources(entries: Iterable[Evidence]) -> dict[tuple[str, ...], Evidence]:
+    """Keep only captured first-party passages that identify one atomic fact."""
+    groups: dict[tuple[str, ...], dict[str, Evidence]] = {}
+    for entry in entries:
+        if (entry.context is None or entry.context.source_kind not in _FIRST_PARTY_SOURCES
+                or not (entry.source or entry.document_id)):
+            continue
+        groups.setdefault(_fact_proof(entry), {})[_fact_id(entry)] = entry
+    return {proof: next(iter(matches.values())) for proof, matches in groups.items() if len(matches) == 1}
 
 
 def _product_fact(entry: Evidence, *, company_name: str = "") -> bool:
@@ -321,6 +355,7 @@ def derive_capability_profile(
     knowledge_id: UUID,
     knowledge_version: int,
     previous: ProductCapabilityProfile | None = None,
+    historical_ledgers: Iterable[tuple[EvidenceLedger, set[str]]] = (),
     company_name: str = "",
 ) -> ProductCapabilityProfile:
     """Create a conservative deterministic profile from the current ledger.
@@ -334,13 +369,41 @@ def derive_capability_profile(
     catalogue is revalidated and carried forward instead of being replaced by
     a universal catalogue.
     """
-    capabilities: list[ProductCapability] = []
-    seen: set[str] = set()
+    current: dict[str, Evidence] = {}
     for entry in ledger.entries:
-        if not _product_fact(entry, company_name=company_name) or _fact_id(entry) in seen:
-            continue
-        seen.add(_fact_id(entry))
-        scope = entry.context
+        if _product_fact(entry, company_name=company_name):
+            current.setdefault(_fact_id(entry), entry)
+    by_proof = _unique_sources(current.values())
+    bindings: dict[str, tuple[Evidence, Evidence]] = {}
+    for historical, issued_ids in historical_ledgers:
+        facts = [entry for entry in historical.entries if _product_fact(entry, company_name=company_name)]
+        unambiguous = _unique_sources(facts)
+        by_id: dict[str, dict[str, Evidence]] = {}
+        for original in facts:
+            scoped_id = _fact_id(original)
+            for fact_id in {_legacy_fact_id(original), scoped_id} & issued_ids:
+                by_id.setdefault(fact_id, {})[scoped_id] = original
+        for fact_id, matches in by_id.items():
+            if len(matches) != 1:
+                continue
+            original = next(iter(matches.values()))
+            proof = _fact_proof(original)
+            entry = current.get(_fact_id(original))
+            if entry is None and unambiguous.get(proof) == original:
+                entry = by_proof.get(proof)
+            if entry is None:
+                continue
+            assert original.context is not None and entry.context is not None
+            # Keep an original limitation if the new reading omitted it. A new
+            # or changed limitation has to go through the ordinary fit check.
+            if entry.context.limitations and fold(entry.context.limitations) != fold(original.context.limitations):
+                continue
+            bindings[fact_id] = (original, entry)
+    carried = {_fact_id(entry) for _, entry in bindings.values()}
+    bindings.update({key: (entry, entry) for key, entry in current.items() if key not in carried})
+    capabilities: list[ProductCapability] = []
+    for fact_id, (original, entry) in bindings.items():
+        scope = original.context
         context = "; ".join(filter(None, (
             f"Source: {scope.source_kind}" if scope else "Scope not documented.",
             f"Subject: {scope.subject}" if scope and scope.subject else "",
@@ -349,8 +412,8 @@ def derive_capability_profile(
         )))
         capabilities.append(
             ProductCapability(
-                id=_fact_id(entry),
-                label=entry.claim,
+                id=fact_id,
+                label=original.claim,
                 description=context,
                 state=CapabilityState.VERIFIED,
                 evidence=[_capability_evidence(entry)],
@@ -379,8 +442,24 @@ def derive_capability_profile(
             company_name=company_name,
         )
         by_capability_id = {item.id: item for item in refreshed.capabilities}
+        prior = {item.id: item for item in previous.capabilities}
         for item in capabilities:
-            by_capability_id.setdefault(item.id, item)
+            maintained = by_capability_id.setdefault(item.id, item)
+            original = prior.get(item.id)
+            if (maintained is not item and original is not None
+                    and original.state is CapabilityState.VERIFIED
+                    and original.label == item.label and original.description == item.description
+                    and any(ref.quote == item.evidence[0].quote
+                            and ref.source_identifier == item.evidence[0].source_identifier
+                            for ref in original.evidence)):
+                # The editor historically saved the entire catalogue as
+                # maintained. Carry its unchanged binding and user metadata.
+                by_capability_id[item.id] = maintained.model_copy(update={
+                    "state": CapabilityState.VERIFIED,
+                    "evidence": item.evidence,
+                    "note": original.note,
+                    "unlicensed_evidence_ids": [],
+                })
         capabilities = list(by_capability_id.values())
         constraints = refreshed.constraints
 
@@ -424,6 +503,17 @@ def normalize_capability_profile(
 ) -> ProductCapabilityProfile:
     """Resolve positive support and customer claims against the current ledger."""
     by_id = {entry.id: entry for entry in ledger.entries}
+    fingerprint = capability_ledger_fingerprint(ledger)
+    # Only a persisted profile built from these exact inputs can carry a
+    # historical ID. Edits and changed ledgers must resolve support afresh.
+    allow_rebound_fact = (
+        isinstance(draft, ProductCapabilityProfile)
+        and draft.derivation_version in {3, DERIVATION_VERSION}
+        and draft.ledger_fingerprint == (
+            fingerprint if draft.derivation_version == DERIVATION_VERSION
+            else capability_ledger_fingerprint(ledger, derivation_version=draft.derivation_version)
+        )
+    )
     capabilities: list[ProductCapability] = []
     seen: set[str] = set()
     for proposed in draft.capabilities:
@@ -440,7 +530,7 @@ def normalize_capability_profile(
         unlicensed: list[str] = list(proposed.unlicensed_evidence_ids)
         for item in dict.fromkeys(evidence_ids):
             target = licensed if item in by_id and licenses(
-                by_id[item], proposed, company_name=company_name
+                by_id[item], proposed, company_name=company_name, allow_rebound_fact=allow_rebound_fact,
             ) else unlicensed
             target.append(item)
         unlicensed = [item for item in dict.fromkeys(unlicensed) if item not in licensed]
@@ -483,7 +573,7 @@ def normalize_capability_profile(
         version=version,
         knowledge_id=knowledge_id,
         knowledge_version=knowledge_version,
-        ledger_fingerprint=capability_ledger_fingerprint(ledger),
+        ledger_fingerprint=fingerprint,
         derivation_version=getattr(draft, "derivation_version", DERIVATION_VERSION),
         capabilities=capabilities,
         constraints=[item for item in draft.constraints if item.statement.strip()],
@@ -491,7 +581,7 @@ def normalize_capability_profile(
     )
 
 
-def capability_ledger_fingerprint(ledger: EvidenceLedger) -> str:
+def capability_ledger_fingerprint(ledger: EvidenceLedger, *, derivation_version: int = DERIVATION_VERSION) -> str:
     payload = [
         {
             "id": item.id,
@@ -505,7 +595,7 @@ def capability_ledger_fingerprint(ledger: EvidenceLedger) -> str:
         }
         for item in sorted(ledger.entries, key=lambda item: item.id)
     ]
-    encoded = json.dumps({"derivation": DERIVATION_VERSION, "ledger": payload},
+    encoded = json.dumps({"derivation": derivation_version, "ledger": payload},
                          ensure_ascii=False, sort_keys=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 

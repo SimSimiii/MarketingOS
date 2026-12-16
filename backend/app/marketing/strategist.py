@@ -387,6 +387,7 @@ def _repair_argument_dependencies(
         "mechanism": function.claim if function else "",
         "belief_shift": "", "objection": "",
         "value_case": ValueCase(),
+        "reply_rationale": None,
         "subject_strategy": (
             "Name the target's recognizable goal or difficulty as a conditional situation. "
             "Follow it with the assigned documented function and its useful consequence."
@@ -633,12 +634,15 @@ class Strategist:
             schema=CampaignBrief,
         )
         audience_context = f"{request.request}\n{request.render_context()}"
+        selected_argument = request.acquisition_argument
+        selected_evidence = frozenset(selected_argument.evidence_ids) if selected_argument else frozenset()
         brief = self._normalize_traced(
             brief, contract, artifacts, intelligence, audience_context,
             fixed_cta_url=request.cta_url or "",
             intent=request.effective_intent,
             corpus=corpus,
             identity_url=request.source_identity_url,
+            selected_evidence=selected_evidence,
         )
 
         count_wrong = contract.count_is_explicit and len(brief.emails) != contract.count
@@ -699,6 +703,7 @@ class Strategist:
                 intent=request.effective_intent,
                 corpus=corpus,
                 identity_url=request.source_identity_url,
+                selected_evidence=selected_evidence,
             )
             if remaining_steps := _unsupported_steps(brief, captured_actions, corpus, request.source_identity_url):
                 raise StrategyError(
@@ -788,6 +793,7 @@ class Strategist:
         intent: CampaignIntent | None = None,
         corpus: SourceCorpus | None = None,
         identity_url: str = "",
+        selected_evidence: frozenset[str] = frozenset(),
     ) -> CampaignBrief:
         """Fix in code everything about a brief that has a correct answer.
 
@@ -838,10 +844,19 @@ class Strategist:
             # it in the dedicated field but forget to repeat it in the broad
             # evidence list; preserve that valid ID before enforcing the cap.
             editorial_ids = [
-                id_ for proof in email.value_case.essential_proofs for id_ in proof.evidence_ids
+                id_ for proof in email.value_case.planned_proofs() for id_ in proof.evidence_ids
             ] if intent and intent.guided_acquisition else []
+            # The selected proof can support a benefit without repeating
+            # every reference in the main evidence list or in the body.
+            value_ids = [ref for ref in email.value_case.evidence_ids if ref in selected_evidence]
+            example = email.value_case.decision_example
+            example_ids = example.evidence_ids if example else []
+            presentation = email.value_case.presentation
+            selected_presentation = presentation.selected if presentation else None
+            presentation_ids = selected_presentation.evidence_ids if selected_presentation else []
             requested_ids = list(dict.fromkeys([
-                *email.next_step_evidence_ids, *editorial_ids, *email.evidence_ids,
+                *email.next_step_evidence_ids, *editorial_ids, *email.evidence_ids, *value_ids,
+                *(ref for ref in [*example_ids, *presentation_ids] if ref in selected_evidence),
             ]))
             unknown = [id_ for id_ in requested_ids if id_ not in known_evidence]
             if unknown:
@@ -885,7 +900,10 @@ class Strategist:
                 # dependency set and silently clears the whole benefit below.
                 # Distinct arguments are a sequence concern; their explicitly
                 # required factual support must remain available to the writer.
-                required = set(email.value_case.evidence_ids) | set(email.next_step_evidence_ids)
+                required = {
+                    *email.value_case.evidence_ids, *email.next_step_evidence_ids,
+                    *example_ids, *editorial_ids, *presentation_ids,
+                }
                 retained_support = [
                     id_ for id_ in assigned if id_ not in spent_evidence or id_ in required
                 ]
@@ -1179,6 +1197,7 @@ class Strategist:
                 argument.value_case = value.model_copy(update={
                     "buyer_trigger_id": value.buyer_trigger_id if trigger else "",
                     "buyer_trigger": trigger,
+                    "switch_context": None,
                 })
             normalized.append(email)
             if email.single_idea:

@@ -95,6 +95,27 @@ async def test_a_corpus_without_any_verified_observation_is_not_a_successful_res
             await AudienceResearcher(session, fetcher=FixedURLFetcher(client=client, resolver=public_resolver)).research(segment())
 
 
+@pytest.mark.asyncio
+async def test_manual_audience_research_keeps_adjacent_sources_without_reclassifying_the_buyer(provider, session):
+    quote = "I spilled milk into the trunk carpet."
+    provider.push("audience_research_locator", {"sources": [{"url": "https://driver.example/thread", "tier": 1}]})
+    provider.push("audience_research_synthesis", {"problems": [{
+        "statement": "A milk spill into trunk carpet caused a smell problem.",
+        "evidence": [{"source_id": "S1", "quote": quote}],
+    }]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(
+        200, text=f"<p>{quote}</p><p>" + "The driver describes the condition of their trunk carpet. " * 7 + "</p>",
+        headers={"content-type": "text/html"},
+    ))) as client:
+        result = await AudienceResearcher(
+            session, fetcher=FixedURLFetcher(client=client, resolver=public_resolver),
+            focused=True, service_area="Dallas service area",
+        ).research(segment(name="Parents cleaning a removable child seat"), compact=True)
+    assert result.problems == [] and result.situation is None
+    assert result.sources[0].final_url == "https://driver.example/thread"
+    assert any("local demand and reach are unverified" in note for note in result.interpretation_warnings)
+
+
 def segment(**overrides: object) -> AudienceSegment:
     payload: dict = {
         "name": "Repair shops answering warranty requests",
@@ -336,6 +357,72 @@ def test_a_supported_numerical_cost_is_retained() -> None:
     verified = verify_research(segment(), draft, [source])
 
     assert verified.problems[0].cost == "3 hours every Monday"
+
+
+def test_current_method_and_advantage_belong_to_the_same_firsthand_account() -> None:
+    use = "We track warranty cases in a spreadsheet."
+    advantage = "The spreadsheet lets everyone review the case history."
+    friction = "We spend Monday mornings copying the same rows into our inbox."
+    other_use = "We use an AI assistant to summarise each case."
+    sources = [
+        fetched("https://buyer.example/method", SourceTier.BUYER_VOICE, f"{use} {advantage} {friction}"),
+        fetched("https://another.example/method", SourceTier.BUYER_VOICE, other_use),
+    ]
+    base = {
+        "statement": friction,
+        "evidence": [{"source_id": "S1", "quote": friction}],
+        "current_method": {
+            "use": {"source_id": "S1", "quote": use},
+            "advantage": {"source_id": "S1", "quote": advantage},
+        },
+    }
+    wrong_source = {"source_id": "S2", "quote": other_use}
+    draft = _ResearchDraft.model_validate({
+        "problems": [
+            base,
+            {**base, "current_method": {**base["current_method"], "advantage": wrong_source}},
+            {**base, "current_method": {"use": wrong_source}},
+        ],
+    })
+
+    verified = verify_research(segment(), draft, sources)
+
+    first, second, third = [problem.current_method for problem in verified.problems]
+    assert first.use.quote == use and first.advantage.quote == advantage
+    assert second.use.quote == use and second.advantage is None
+    assert third is None
+    assert verified.dropped_claims == 2
+
+
+def test_problem_importance_requires_a_matching_firsthand_quote() -> None:
+    quote = "We lose 3 hours every Monday answering repeat warranty questions."
+    other_quote = "We paid for help to organise product photos before the next launch."
+    source = fetched("https://buyer.example/post", SourceTier.BUYER_VOICE, quote)
+    other_source = fetched("https://other.example/post", SourceTier.BUYER_VOICE, other_quote)
+    reference = EvidenceReference(source_id="S1", quote=quote)
+    draft = _ResearchDraft.model_validate({
+        "problems": [{
+            "statement": "Repeat warranty questions consume scheduled work time.",
+            "evidence": [reference],
+            "importance_signals": [
+                {"kind": "impact", "observation": "The buyer loses 8 hours.", "evidence": reference},
+                {"kind": "impact", "observation": "The buyer loses 3 hours.", "evidence": reference},
+                {"kind": "recurrence", "observation": "The buyer deals with this every Monday.", "evidence": reference},
+                {"kind": "urgency", "observation": "The buyer has a deadline.",
+                 "evidence": {"source_id": "S1", "quote": "We had to solve this before Friday."}},
+                {"kind": "seeking_solution", "observation": "A buyer paid for help.",
+                 "evidence": {"source_id": "S2", "quote": other_quote}},
+            ],
+        }],
+    })
+
+    verified = verify_research(segment(), draft, [source, other_source])
+
+    assert [(signal.kind, signal.observation) for signal in verified.problems[0].importance_signals] == [
+        ("impact", "The buyer loses 3 hours."),
+        ("recurrence", "The buyer deals with this every Monday."),
+    ]
+    assert verified.dropped_claims == 3
 
 
 def database():

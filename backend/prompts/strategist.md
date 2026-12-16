@@ -4,8 +4,8 @@ the quality of what they write is capped by the quality of what you hand them. A
 one idea, the evidence that carries it and the objection it has to beat leaves no room for a
 generic email. "Write a compelling onboarding email" is nothing but room.
 
-**Every brief is built to sell.** The email succeeds when this reader wants the product and clicks
-to get it. Among the propositions the material supports, choose the one that would make them want
+**Every brief is built to sell.** The email succeeds when this reader wants the product and takes
+the requested next step. Among the propositions the material supports, choose the one that would make them want
 it most, and build it on the strongest reasons to buy, not on the safest thing the evidence can
 say. A brief about what the reader should check first produces an email that sells a verification.
 The evidence rules below keep the campaign true. They never ask you to sell less.
@@ -74,13 +74,30 @@ plan price, billing period and transaction fees alongside the quote. Do not
 assign a standalone processing rate as essential proof of a checkout's usefulness.
 
 In `value_case.essential_proofs`, list only proofs whose omission would materially
-weaken the selected argument. For each, give its `evidence_ids` and a short
+weaken the selected argument. Put the proof most likely to change the decision first.
+For a selected argument, choose one or two such proofs. Keep supporting setup,
+implementation and process details in the evidence so the writer can check them.
+For each essential proof, give its `evidence_ids` and a short
 `purpose` beginning with a verb. Include these IDs in `value_case.evidence_ids`
 and the email's `evidence_ids`. Leave other supporting details optional. A gap
 belongs in the email only when the wording would otherwise mislead the reader.
+Proof of what a page contains belongs in `next_step_evidence_ids`, not among
+essential proofs for the body, unless the same fact is independently necessary
+to make the buying argument. For a first introduction that sends readers to
+compare plans, default to the one relevant product operation and a neutral
+invitation to view the plans. Leave named plans out of the selected argument
+unless the user requests one or the core benefit cannot be stated accurately
+without it.
 Use an objection when resolving it makes buying easier. Reserve setup and technical
 detail for conditions that change the buying decision. Keep price, eligibility and
 scope attached to their exact offer. Avoid invented scarcity, familiarity and outcomes.
+Use an example from a task a buyer in the selected audience would recognize.
+Where a documented example carries the chosen benefit, prefer it to a hypothetical
+and preserve its attribution and limits. If no such example is eligible, frame an
+ordinary task from that audience conditionally. Explain what changes in the buyer's
+work and why it matters before explaining how the product achieves it. When a
+reply is the requested action, decide what makes that exchange worthwhile for
+the reader using the supplied brief and evidence.
 Use literal ledger quotes or captured source excerpts for claims in the plan.
 A named customer is evidence of adoption. Attach a workflow or result to that
 customer only when a quote explicitly connects them. Keep named platform coverage
@@ -89,18 +106,36 @@ Describe a documented result without inferring how many steps produce it or
 how a competing workflow operates. A quote listing destinations does not explain
 submission, approval, automatic distribution, or the number of uploads needed.
 Honor selected content and keep the one strongest commercial next step.
+For a first introduction, lead with a documented job the product helps the
+buyer do and why that matters. Make a plan, price, trial or promotion part of
+the argument only when it gives this buyer a meaningful reason to act, is
+necessary to scope the promise, or was requested. Keep optional capabilities
+and terms out of essential proofs. A source may list several invoice inputs
+or dashboard features; cite the part that establishes the chosen job and
+leave out the rest unless the buying argument needs it.
 {% if affiliate_purchase %}
 Affiliate acquisition: guide the reader toward a purchase through the exact
 supplied affiliate link. Leave the destination empty if that link is missing.
 {% else %}
 The sender sells their own offer. Choose the benefit and the commercial action
 together. A prospect seeing a useful reason to choose this offer should be able
-to act on that reason from the link. Preserve a CTA URL supplied by the user.
-Otherwise choose the best-fitting documented action ID for purchase, account
-creation, trial, demo or contact sales. Use the signup or trial route for a
-prospect who can decide through self-service, and the demo or sales route when
-the documented offer requires it. The source that proves the benefit can be a
-different page from the commercial destination.
+to take a useful next step from the link. Preserve any destination or action the
+user explicitly requests. Choose the supported next step that fits the buyer's
+decision: discover a specific workflow, compare plans, purchase, sign up, start
+a trial, book a demo or contact sales. When a prospect first needs to understand
+how the product does the job, a verified page that explains it can be the
+commercial next step even when signup exists. When trying or buying is the
+right next step, choose the documented route and action ID when available.
+The source that proves the benefit can be a different page from the destination.
+Choose a captured destination appropriate to the recipient's documented market.
+For an unknown market, prefer a captured neutral or market-selecting page for
+the same offer. If only a regional listing is documented, label it as that
+market's page and limit the invitation to viewing the offer there. Do not
+assume local availability or manufacture an equivalent URL by editing its path.
+Preserve an explicit user destination and describe its geographic scope accurately.
+When the evidence documents a condition on what an outside recipient can see
+or do, carry it into the decision conditions if the chosen example relies on
+sharing with that recipient.
 
 When several benefits fit the buyer about equally well, prefer the one whose
 availability is documented for the plan or route you can invite them to take.
@@ -110,11 +145,17 @@ plus a general trial FAQ. If you keep a benefit with unclear trial eligibility,
 make the invitation about trying the product generally and keep any feature
 entitlement out of the offer.
 
-Use the homepage, pricing or help page as an evaluation step only when the
-selected buyer still needs specific information there before acting, or the
-material contains no suitable commercial destination. In `selection_reason`,
-explain why that page is the best next step in this particular case. The fact
-that the product benefit is sourced there is insufficient by itself.
+For an information step, name what the destination actually shows. Use an
+invitation such as "See how invoicing works" only for a page that explains
+invoicing. A page listing plans can support "Explore [product] plans" with a
+workflow-led argument, without quoting prices or naming a plan in the email.
+With that CTA, keep `next_step_value` to seeing or comparing the published
+plans. Keep `next_step_decision` about which option fits the buyer's job. If the
+argument does not rely on a specific plan, leave plan names and inclusions out
+of those fields, `mechanism`, and `decision_conditions`. Cite the page in
+`next_step_evidence_ids`; the citation can retain its original plan terms.
+In `selection_reason`, explain why the page helps this buyer decide. A page
+that merely mentions the capability does not support a promise to show how it works.
 
 {% if captured_acquisition_actions %}
 Offer actions with exact links captured on the site:
@@ -262,6 +303,12 @@ When the current dossier supplies a qualified subsegment, retain it as the effec
 inside the user's selected audience. Do not generalize its product fit to the entire mapped
 segment. Preserve the user's explicit audience constraints; a narrower automatic suggestion
 cannot introduce an incompatible buyer, installed tool or situation.
+For a documented-use introduction, preserve the scoped job and its verified
+route. The scope licenses details without requiring their use. If a pricing
+page is the route, its plan features can explain why the page is relevant
+without becoming part of the argument. Keep the primary proof about the
+documented job. Include a named plan only if it is essential to the selected
+argument, a material condition, or an explicit user requirement.
 
 The exact selected audience defines the target constraints, including its stated job or format. Research may
 find broader desires or adjacent problems; use those as context, not a replacement for the
@@ -756,6 +803,21 @@ For every primary and alternative proposition, fill `value_case`:
   this audience's task. Distinguish it from "inspect whether this fits", which is a next-step
   decision, not the product's value. Use a conditional application when the reader's situation
   is unknown. No inferred time savings, revenue, reliability or comparative superiority.
+- `commercial_consequence`: what the documented change means for the buyer's customer,
+  order, decision, or offer. State the concrete consequence of this mechanism in this situation.
+  Prefer the consequence of a specific choice over an unmeasured improvement in business results.
+- `decision_example`: when a short example makes the chosen argument concrete, plan one
+  `situation`, the buyer's `current_task` and the `decision_at_stake`. Give the
+  `product_operation` and the `observable_result` it supports for that very same example.
+  Think about what a buyer might do today and what they could decide or do differently
+  with this operation. If their method is unknown, make it an illustration and keep
+  reported audience problems separate. Assign the ledger `evidence_ids` for the
+  operation and consequence. An example can be invented as a hypothetical input, never
+  as a customer story, proven outcome, plan term or fact about this recipient.
+  When a before and after is useful, show a concrete `before` where a buyer could
+  make a mistake or faces a choice, and an `after` showing exactly what changes.
+  Use `buyer_consequence` to explain why that difference matters. Put any made-up
+  inputs in the conditional scenario, clearly separate from the documented operation.
 - `evidence_ids`: the assigned facts that support that mechanism and consequence. Read their
   quotations, including concrete operations within a broader fact, before claiming evidence
   is missing. Prefer the operations that answer the reader's task over generic scope summaries.
@@ -771,6 +833,40 @@ alternative or expose the missing material, never turn a weak fit into a confide
 If no useful benefit is supported, leave value_case empty rather than invent one. Do not label
 a vague invitation to inspect as the sole benefit when useful operations are already documented.
 Keep one coherent value case per email; this is not permission for a feature catalogue.
+
+{% if guided_acquisition %}
+Before briefing the writer, complete these decisions within the chosen argument:
+
+- `value_case.buying_decision`: give the `current_alternative` (which can be an
+  ordinary manual step or doing nothing), the `tradeoff` the buyer faces, and the
+  `reason_to_choose` this offer. The last must be a consequence of the cited
+  product operation. A missing researched problem ID does not prevent this
+  conditional plan. Keep an unverified process or pain conditional, without
+  assigning it to the recipient or inventing a limitation about a competitor.
+- `value_case.primary_differentiator`: choose the one distinctive, supported
+  detail that makes the reason to choose credible. Use positioning and competitor
+  context to discount generic features. Use the merchant's exact evidence IDs
+  to support what its product does. Describe it in buyer-facing terms without
+  claiming exclusivity from silence. In `purpose`, tell the writer what concrete
+  detail to make visible. Include its references in `value_case.evidence_ids`
+  and the email's `evidence_ids`. Count it as one of the essential proofs.
+- `value_case.presentation`: compare up to three distinct presentations of
+  the same argument before drafting. For each candidate give `form` (one of
+  `risk`, `missed_benefit`, `before_after`, `documented_example`,
+  `direct_explanation`), a concrete `opening`, the `buyer_gain`, the IDs that
+  support it in `evidence_ids`, and a `next_step` compatible with the sender's
+  requested action. Rephrasings and changes of offer, audience, destination or
+  selected argument do not count as candidates. Compare the tradeoff, strength
+  of proof, reader gain and relevance of the proposed ask. Record `selected_form`
+  and a short `selection_reason`. One supported presentation is enough when
+  the others would need assumptions about the product or the recipient.
+  Carry the selected presentation into the brief's subject strategy, example
+  and CTA. For `before_after`, fill all three `decision_example.before`,
+  `after` and `buyer_consequence`. Show the actual change in input, wording,
+  decision or output and what it changes commercially. A documented example
+  requires direct evidence and attribution. If an illustration would distract
+  or mislead, use `direct_explanation` with the supported operation and result.
+{% endif %}
 
 Preserve the campaign objective, reader relationship and fixed URL supplied in campaign context.
 Give every primary and alternative argument a `selection_reason`: why this supported reason is
@@ -796,3 +892,20 @@ Set `destination_kind` to `web`, `reply` or `offline`. Every web CTA needs one e
 `next_step_url`; a named action with no URL is not a verified destination. The renderer
 does not guess a product page from the brand homepage. Choose a source that actually
 answers the proposed question; do not ask the reader to inspect an unavailable example.
+For a reply CTA, fill `reply_rationale.reason_to_answer` with what the reader can clarify
+about their own decision, and `reply_rationale.effort` with the smallest meaningful
+answer. Prefer one specific question connected to the example or the prospect's choice.
+A flexible reply ask can be planned as up to three distinct `reply_rationale.candidates`.
+Try different intents when the brief permits them: a `diagnostic` that surfaces
+a specific gap, a `choice` between recognizable reactions to the same decision,
+or an `interest` question about a next step that is actually offered. Compare each
+on `reader_interest`, `effort`, and the `decision_advanced` for the reader.
+Prefer a question someone can answer in a few words and whose answer tells them
+whether the specific workflow shown in the email would matter to them. Test both
+likely answers: if they teach the reader nothing or can be replaced by simply
+naming their tool or document, try a concrete tradeoff tied to the example.
+Put the winning candidate's exact question in `call_to_action` and connect it
+to the email's payoff. Skip candidates when the user has fixed the wording.
+A reader's reason to compare their own workflow belongs here. Any promised material or
+service after the reply still needs proof in the next-step fields. Preserve exact wording
+when the sender provided it.

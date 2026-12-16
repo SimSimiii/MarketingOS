@@ -32,6 +32,7 @@ from app.ingestion.loaders.html_extract import (
     extract_content,
     extract_link_candidates,
     is_entry_product_page,
+    is_service_conditions_page,
     is_worth_reading,
     priority_of,
     within_source_site,
@@ -163,6 +164,8 @@ class SiteCrawler:
                     -max(125 if self._preserve_overview and _family(item[0]) == "pricing" else 0,
                          140 if self._preserve_overview and is_entry_product_page(item[0])
                          and not families["entry_offer"] else 0,
+                         124 if self._preserve_overview and _family(item[0]) == "service_conditions"
+                         and not families["service_conditions"] else 0,
                          item[3] + _crawl_priority(item[0]) - priority_of(item[0])
                          - 15 * families[_family(item[0])]),
                     item[1], len(item[0]), item[0],
@@ -243,6 +246,8 @@ def _same_site(url: str, root: str) -> bool:
 def _family(url: str) -> str:
     path = urlsplit(url).path.lower()
     host = (urlsplit(url).hostname or "").split(".")[0]
+    if is_service_conditions_page(url):
+        return "service_conditions"
     if re.search(r"/(?:data-collection|what-we-collect)(?:/|$)", path):
         return "data"
     if re.search(r"/(?:data-processing-agreement|dpa)(?:/|$)", path):

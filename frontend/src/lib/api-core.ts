@@ -153,6 +153,7 @@ export function createApi(auth: AuthSource) {
       recent.clear();
       return send<T>(path, init, retry);
     }
+    if (init?.credentials === "omit") return send<T>(path, init, retry);
     const hit = recent.get(path);
     if (hit && Date.now() - hit.at < GET_REUSE_MS) return hit.answer as Promise<T>;
     const answer = send<T>(path, init, retry);
@@ -168,7 +169,7 @@ export function createApi(auth: AuthSource) {
       ...init,
       headers: {
         "Content-Type": "application/json",
-        ...(await auth.header()),
+        ...(init?.credentials === "omit" ? {} : await auth.header()),
         ...init?.headers,
       },
     });
@@ -294,10 +295,10 @@ export function createApi(auth: AuthSource) {
     getCampaignForecast: (id: string) => request<RunForecast>(`/campaigns/${id}/forecast`),
     getCampaignGenerationAdvice: (id: string) =>
       request<CampaignGenerationAdvice>(`/campaigns/${id}/generation-advice`),
-    startCampaign: (id: string, generateAnyway = false) =>
+    startCampaign: (id: string, generateAnyway = false, acquisitionArgumentId?: string) =>
       request<CampaignExecution>(`/campaigns/${id}/start`, {
         method: "POST",
-        body: JSON.stringify({ generate_anyway: generateAnyway }),
+        body: JSON.stringify({ generate_anyway: generateAnyway, acquisition_argument_id: acquisitionArgumentId }),
       }),
     restartCampaign: (id: string, generateAnyway = false) =>
       request<CampaignExecution>(`/campaigns/${id}/restart`, {
@@ -307,10 +308,27 @@ export function createApi(auth: AuthSource) {
     listCampaignExecutions: (id: string) =>
       request<CampaignExecution[]>(`/campaigns/${id}/executions`),
 
+    resumeExecution: (executionId: string) =>
+      request<CampaignExecution>(`/executions/${executionId}/resume`, { method: "POST" }),
     getExecutionResult: (executionId: string) =>
       request<CampaignResult>(`/executions/${executionId}/result`),
     getExecutionAssets: (executionId: string) =>
       request<GeneratedAsset[]>(`/executions/${executionId}/assets`),
+    getClientReviewLink: (executionId: string, assetId: string) =>
+      request<ApiSchemas["ClientReviewLink"] | null>(`/executions/${executionId}/assets/${assetId}/client-review`),
+    createClientReviewLink: (executionId: string, assetId: string) =>
+      request<ApiSchemas["ClientReviewLink"]>(`/executions/${executionId}/assets/${assetId}/client-review`, { method: "POST" }),
+    revokeClientReviewLink: (executionId: string, assetId: string) =>
+      request<void>(`/executions/${executionId}/assets/${assetId}/client-review`, { method: "DELETE" }),
+    getSharedReview: (token: string) =>
+      request<ApiSchemas["ClientReviewRead"]>("/client-review", {
+        credentials: "omit", headers: { Authorization: `Bearer ${token}` },
+      }, false),
+    submitSharedReview: (token: string, data: ApiSchemas["ClientReviewSubmit"]) =>
+      request<ApiSchemas["ClientReviewRead"]>("/client-review", {
+        method: "POST", credentials: "omit", headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify(data),
+      }, false),
     /** Every proposed edit of one email, with the original it started from. */
     getEmailRevisions: (executionId: string, assetId: string) =>
       request<EmailRevisionHistory>(`/executions/${executionId}/assets/${assetId}/revisions`),
@@ -420,6 +438,14 @@ export function createApi(auth: AuthSource) {
      * rather than three per brand. */
     listBrandOverviews: () => request<BrandOverview[]>("/brands/overview"),
     getBrand: (id: string) => request<Brand>(`/brands/${id}`),
+    getCampaignPreferences: (id: string) => request<ApiSchemas["CampaignPreferences"]>(`/brands/${id}/campaign-preferences`),
+    getProductSourceReview: (id: string) => request<ApiSchemas["ProductSourceReview"]>(`/brands/${id}/product-source-review`),
+    refreshProductSource: (id: string) =>
+      request<ApiSchemas["ProductSourceReview"]>(`/brands/${id}/product-source-review`, { method: "POST" }),
+    saveCampaignPreferences: (id: string, data: ApiSchemas["CampaignPreferences"]) =>
+      request<ApiSchemas["CampaignPreferences"]>(`/brands/${id}/campaign-preferences`, {
+        method: "PUT", body: JSON.stringify(data),
+      }),
     createBrand: (data: BrandCreateRequest) =>
       request<Brand>("/brands", { method: "POST", body: JSON.stringify(data) }),
     listProductOffers: (brandId: string) =>
@@ -539,6 +565,11 @@ export function createApi(auth: AuthSource) {
       request<MappedSegment>(`/market/${brandId}/audience/segments`, {
         method: "POST",
         body: JSON.stringify(audience),
+      }),
+    draftAudience: (brandId: string, description: string) =>
+      request<MarketJob>(`/market/${brandId}/audience/draft`, {
+        method: "POST",
+        body: JSON.stringify({ description }),
       }),
     /** Rewrite one audience you added. The name it is known by does not change:
      * research versions, prospects and campaigns all point at it by name. */

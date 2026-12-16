@@ -27,6 +27,8 @@ def public_message(event_type: str | None, message: str) -> str:
 
 def public_output(value: Any) -> Any:
     """Preserve internal diagnostics while prepaid customers see product progress."""
+    if isinstance(value, dict) and "_quota_checkpoint" in value:
+        value = {key: item for key, item in value.items() if key != "_quota_checkpoint"}
     if not get_settings().credit_billing_enabled:
         return value
     if isinstance(value, dict):

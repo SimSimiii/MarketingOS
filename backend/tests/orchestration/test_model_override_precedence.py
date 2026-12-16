@@ -34,7 +34,7 @@ def test_a_pin_beats_the_presets_choice_for_that_role():
 
     assert router.resolve("email_writer", ModelTier.DEEP) == "gpt-5.6-sol"
     # Everything the operator did not touch still follows the preset.
-    assert router.resolve("strategist", ModelTier.DEEP) == "gpt-5.6-sol"
+    assert router.resolve("strategist", ModelTier.DEEP) == "gpt-6.2-sol"
 
 
 def test_every_agent_displaces_the_presets_per_role_overrides():
@@ -71,4 +71,4 @@ def test_the_presets_own_wildcard_is_not_disturbed_by_a_pin():
     router = ModelRouter(overrides)
 
     assert router.resolve("email_writer", ModelTier.DEEP) == "fable5"
-    assert router.resolve("strategist", ModelTier.DEEP) == "gpt-5.6-sol"
+    assert router.resolve("strategist", ModelTier.DEEP) == "gpt-6.2-sol"

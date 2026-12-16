@@ -15,12 +15,14 @@ from app.api.public_output import public_output
 from app.core.config import get_settings
 from app.market.qualification import CompanyQualification
 from app.market.relevance import CampaignReadiness, CampaignRecommendation
+from app.marketing.acquisition import AcquisitionChoice
 from app.marketing.contract import DeliverableKind, parse_contract
 from app.marketing.grounding import absolute_destination
 from app.marketing.intent import CampaignIntent, infer_intent
 from app.marketing.policy import PolicyPreset, StrategyMode
 from app.marketing.render_html import EmailTier, resolve_tier
 from app.marketing.steering import CampaignSteering
+from app.models.campaign_execution import DeliveryStatus
 from app.models.enums import AssetType, CampaignStatus, ExecutionStatus
 from app.schemas.linkedin import LinkedInChannel
 from app.schemas.types import UtcDatetime
@@ -162,6 +164,7 @@ class CampaignRead(BaseModel):
     last_run_at: UtcDatetime | None = None
     #: A finished process may retain usable drafts but need editorial review.
     last_run_needs_review: bool = False
+    last_run_delivered_emails: int = 0
 
     @field_serializer("model_overrides")
     def hide_model_overrides(self, value: dict[str, str] | None) -> dict[str, str] | None:
@@ -206,6 +209,7 @@ class CampaignPolicyUpdate(BaseModel):
 
 class CampaignStartRequest(BaseModel):
     generate_anyway: bool = False
+    acquisition_argument_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class CampaignGenerationAdvice(BaseModel):
@@ -219,6 +223,7 @@ class CampaignGenerationAdvice(BaseModel):
     override_required: bool = False
     can_generate: bool = True
     user_message: str = ""
+    acquisition_choices: list[AcquisitionChoice] = Field(default_factory=list)
 
 
 class GeneratedAssetRead(BaseModel):
@@ -236,6 +241,15 @@ class GeneratedAssetRead(BaseModel):
     position: int
     asset_metadata: dict | None
     created_at: UtcDatetime
+
+    @field_serializer("asset_metadata")
+    def serialize_asset_metadata(self, metadata: dict | None) -> dict | None:
+        # Older exports flagged all linkless own-offer actions as missing URLs.
+        if metadata and metadata.get("acquisition_link_missing") is True:
+            brief = metadata.get("selected_brief")
+            if isinstance(brief, dict) and brief.get("destination_kind") in {"reply", "offline"}:
+                return {**metadata, "acquisition_link_missing": False}
+        return metadata
 
 
 class EmailRevisionCreate(BaseModel):
@@ -377,6 +391,9 @@ class CampaignExecutionRead(BaseModel):
     campaign_id: UUID
     status: ExecutionStatus
     needs_review: bool = False
+    delivery_status: DeliveryStatus | None = None
+    quota_resume_message: str | None = None
+    quota_resume_role: str | None = None
     outcome_status: str = "pending"
     review_reasons: list[str] = Field(default_factory=list)
     error_message: str | None

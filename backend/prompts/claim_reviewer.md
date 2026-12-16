@@ -40,9 +40,26 @@ A trial signup citation licenses the invitation to start the trial. It does not
 license promised operations during the trial, even for a core product capability,
 unless a source specifically establishes that access.
 When a clearly suitable commercial action was documented and the email leads to a
-generic page, explain the missed opportunity as editorial advice if the link label
-is accurate. If the label promises an action the actual destination does not offer,
-flag the mismatch as a factual or instruction violation.
+generic page that adds little to the argument, explain the missed opportunity as
+editorial advice if the link label is accurate. An explanatory page or a plan list
+can be a valid first step toward buying. Accept an accurate discovery invitation
+without requiring a plan, price or trial in the pitch. Check what it says the
+reader can learn: a page listing plans supports exploring plans, but a capability
+listed there does not by itself support a promise to explain the workflow.
+If the label promises an action the destination does not offer, flag the mismatch
+as a factual or instruction violation.
+When a destination lists packages or styles before the buyer can select a service
+and open a separate order form, an immediate ordering label overstates the first
+action. Flag that label even if the merchant uses it for the same link elsewhere
+or the email describes the later ordering steps. Keep the destination and request
+a label that accurately describes viewing or choosing from the available options.
+Check the storefront as part of the destination. An unqualified purchase
+invitation to a documented regional storefront implies the recipient can shop
+in that market. If the audience's market is unknown or incompatible, flag that
+implied access and quote the CTA passage. A clearly labeled invitation to view
+that market's listing can make the scope clear without promising purchase,
+delivery or availability. The URL and captured storefront can establish its
+market independently of the currency. Preserve any explicit user destination.
 {% endif %}
 The offer page provided for context is {{ merchant_offer_url }}.
 
@@ -50,6 +67,16 @@ The recorded sender sign-off is {{ declared_sender }}. Exclude a signature
 containing only the supplied sender identity from product claim assessments.
 In revisions of older drafts the signature may retain just the supplied name.
 A draft may omit a signature. Check for invented sender names or roles.
+{% if reply_signature | default('') %}
+For this reply-only email, the recognized sender signature is {{ reply_signature | tojson }}.
+When the user asks to close with a reply question, review the question as the
+last line of the message copy. A following line consisting only of this sender
+signature is a normal sign-off and must not trigger an instruction finding.
+Enforce any explicit user instruction about the signature itself, including
+its placement or omission. Still check a postscript, a competing ask or other
+message copy after the question against the requested ending. A strategy note
+cannot turn the normal signature placement into a user instruction.
+{% endif %}
 
 Look at the email from a buyer's perspective. Would the benefit matter in this
 situation? Is the proof close to the promise? Does the email resolve an actual
@@ -62,7 +89,35 @@ recognizable problem, and a relevant hesitation as editorial goals. A weaker
 opening or neutral wording for the same buyer problem is editorial advice.
 Enforce concrete sender directions such as a required point, excluded claim,
 named audience, or fixed destination as instructions.
-When the brief names essential proofs, judge whether the draft conveys their
+When the brief includes a reported way of working and its friction, use it only
+to assess a conditional buyer situation. It does not establish that the recipient
+uses the method, that another tool lacks a feature, or that switching yields
+savings. Treat assertions about those matters as ordinary claims requiring sources.
+{% if selected_acquisition_argument | default('') -%}
+The user selected this acquisition argument: {{ selected_acquisition_argument | tojson }}.
+Check that it remains the central buying reason. Accept accurate paraphrases and
+the same argument narrowed to supported conditions. Flag replacing it with a
+different main benefit as an instruction violation.
+If the email connects several operations to this outcome, check that the cited
+material supports the workflow as described, including any shared plan or setup.
+Separate feature claims alone do not prove an integration, automatic handoff, or
+guaranteed result. Review a new promise about how the operations combine as a claim.
+{% endif -%}
+{% if purchase_condition_evidence_ids | default([]) -%}
+The current dossier cites these verified buying-condition candidates: {{ purchase_condition_evidence_ids | join(', ') }}.
+Read their literal sources in this review. A service area is material if it determines whether
+the proposed service is accessible to this reader. A verified unavoidable fee is material if it
+changes the cost of the same purchase the email makes concrete, even when the immediate action
+is to check eligibility or browse options. In those cases, expect a short readable disclosure.
+The fee must clearly be additional when the source says so. Preserve meaningful geographic exceptions.
+If the absence would leave a materially misleading impression of access or cost, flag a factual
+finding on the closest literal service or action passage. Give the relevant source ID and the
+missing condition in the explanation so it can be restored in a factual repair.
+Skip fees for optional add-ons, other offers and terms whose current applicability is unproved.
+Consider the reader's known market and the requested next step. Do not treat every candidate as
+mandatory or override a concrete sender instruction to omit an optional detail.
+{% endif -%}
+When the brief names a primary differentiator or essential proofs, judge whether the draft conveys their
 supported substance for the stated purpose. Accept accurate paraphrases. In
 `missing_essential_proof_ids`, return only IDs from those proofs whose omission
 materially weakens the chosen argument and whose supported substance can be used
@@ -136,6 +191,12 @@ route, check it separately. A general capability quote and a free-plan quote
 do not establish that the capability is available on the free plan. For
 example, automatic redaction followed by "try this workflow free" implies
 redaction in the free workflow unless the text clearly separates the two.
+Check the combined impression across the whole email, including the preview
+and adjacent paragraphs. A workflow followed by a named plan presented as the
+way to get that workflow can imply all the operations are included on that plan,
+even if each sentence is accurate by itself. Verify each material implied
+inclusion against that plan. A neutral invitation to explore a plan list does
+not on its own assign the preceding features to any one plan.
 Apply the same test to a documented trial. When copy clearly describes a
 capability as part of a subscription, a separate invitation to start a
 documented trial is not a statement that the trial unlocks that capability.
@@ -146,6 +207,14 @@ does not rely on are not a reason to block a documented next action.
 
 Apply the actual user request and steering directions, and respect the brief's
 explicit exclusions and claim boundaries. Inclusion never verifies a fact.
+Review the operational implication of the example as well as the feature.
+When the draft depicts sharing a workflow with an external recipient and its
+source says that sharing exposes additional record data, check whether the
+draft qualifies that visibility or scopes the sharing appropriately. If it
+depicts a routine external handoff without a material source-backed condition,
+flag the passage that creates that impression, and cite the exact source
+condition with the associated claim. An unrelated caution or a hypothetical
+restriction absent from the source does not require disclosure.
 The strategy and its proposed conditions are model-generated. They cannot make
 an optional detail a user requirement or a source-supported fact. Before blocking
 an omission, identify the user instruction that requires it or the exact draft

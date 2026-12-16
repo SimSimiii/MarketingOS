@@ -23,6 +23,7 @@ from app.models.market import ProofCandidateRow, ProspectRow, Rival
 from app.models.product_offer import ProductOffer
 from app.repositories.brand_repository import BrandRepository
 from app.schemas.market import (
+    AudienceDraftRequest,
     AudienceRead,
     AudienceResearchRead,
     AudienceSegmentRead,
@@ -158,6 +159,7 @@ async def prepare_first_campaign(
         job = MarketService(session).launch_first_campaign(
             brand, provider, session.get_bind(), objective=data.objective,
             offer_page_url=str(data.offer_page_url) if data.offer_page_url else None,
+            sender_name=data.sender_name.strip(),
         )
     except MarketError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
@@ -394,9 +396,7 @@ def add_user_audience(
     Spends nothing and needs no compiled knowledge: the person who already
     knows who they sell to should be able to say so and go straight to
     researching them. What comes back is the audience as the map now reads it,
-    including the deterministic admission receipt - which is the honest answer
-    to "can I analyse this yet", and usually asks for one observable signal and
-    one named venue.
+    including its admission receipt for audience research.
     """
     _brand(session, brand_id)
     service = MarketService(session)
@@ -405,6 +405,22 @@ def add_user_audience(
     except MarketError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return AudienceSegmentRead.of(segment, admission)
+
+
+@router.post(
+    "/{brand_id}/audience/draft", response_model=JobStatusRead, status_code=status.HTTP_202_ACCEPTED,
+)
+async def draft_user_audience(
+    brand_id: UUID, data: AudienceDraftRequest, session: SessionDep, provider: AIProviderDep,
+) -> JobStatusRead:
+    brand = _brand(session, brand_id)
+    try:
+        job = MarketService(session).launch_audience_draft(
+            brand, provider, engine, description=data.description,
+        )
+    except MarketError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    return JobStatusRead(**vars(job))
 
 
 @router.patch(

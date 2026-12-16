@@ -11,6 +11,7 @@ from app.core.config import get_settings
 from app.core.database import engine, init_db
 from app.orchestration.execution_manager import reap_orphaned_executions
 from app.runtime.work_limits import WorkLimitError
+from app.services.client_review import ClientReviewError
 from app.services.credit_service import assert_payment_mode_safe
 from app.services.draft_review import reap_local_draft_reviews
 from app.services.email_analysis_service import reap_email_analyses
@@ -49,6 +50,12 @@ app = FastAPI(title="MarketingOS API", version="0.1.0", lifespan=lifespan)
 @app.exception_handler(WorkLimitError)
 async def work_limit_error(request, exc: WorkLimitError):
     return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
+
+
+@app.exception_handler(ClientReviewError)
+async def client_review_error(request, exc: ClientReviewError):
+    return JSONResponse({"detail": str(exc)}, status_code=exc.status_code, headers={"Cache-Control": "no-store"})
+
 
 _SECURITY_HEADERS = (
     (b"x-content-type-options", b"nosniff"),

@@ -14,6 +14,7 @@ import inspect
 
 import pytest
 
+from app.orchestration.background_jobs import MARKET_ACTIONS
 from app.services import market_service
 
 
@@ -47,7 +48,7 @@ def test_every_launcher_goes_through_the_one_place_that_holds_the_task():
         "can be collected mid-run"
     )
     assert "create_job_task(" in inspect.getsource(market_service._spawn)
-    launchers = [method for name, method in vars(market_service.MarketService).items()
-                 if name.startswith("launch_") and callable(method)]
-    assert len(launchers) == 7
-    assert all("_spawn(" in inspect.getsource(method) for method in launchers)
+    launchers = {name: method for name, method in vars(market_service.MarketService).items()
+                 if name.startswith("launch_") and callable(method)}
+    assert launchers.keys() == MARKET_ACTIONS.keys()
+    assert all("_spawn(" in inspect.getsource(method) for method in launchers.values())

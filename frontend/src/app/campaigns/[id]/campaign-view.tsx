@@ -14,7 +14,8 @@ import { Notice } from "@/components/notice";
 import { PageHeader } from "@/components/page-header";
 import { CampaignPolicySelect } from "@/components/campaign-policy-select";
 import { ExecutionRowActions } from "@/components/execution-row-actions";
-import { adviceHeadline } from "@/components/run-launcher";
+import { adviceHeadline, ResumeGenerationButton } from "@/components/run-launcher";
+import { deliveryLabels } from "@/lib/product-progress";
 import { StatusBadge } from "@/components/status-badge";
 import { SteeringPanel } from "@/components/steering-panel";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ export function CampaignDetailView() {
   // that produced something - or the one still going.
   const live = executions.find((run) => run.status === "running" || run.status === "pending");
   const latest = executions.find((run) => run.status === "completed");
+  const paused = !live && executions[0]?.quota_resume_message ? executions[0] : null;
 
   return (
     <div className="space-y-6">
@@ -105,7 +107,11 @@ export function CampaignDetailView() {
               }}
             />
           )}
-          <StartCampaignButton campaignId={campaign.id} advice={generationAdvice} hasActiveRun={Boolean(live)} />
+          {paused ? (
+            <ResumeGenerationButton campaignId={campaign.id} executionId={paused.id} />
+          ) : !generationAdvice?.acquisition_choices?.length && (
+            <StartCampaignButton campaignId={campaign.id} advice={generationAdvice} hasActiveRun={Boolean(live)} />
+          )}
         </>}
       />
 
@@ -115,8 +121,9 @@ export function CampaignDetailView() {
         </Notice>
       )}
 
-      {relevance && generationAdvice && (
-        <AcquisitionArgument campaign={campaign} advice={generationAdvice} relevance={relevance} />
+      {generationAdvice && (relevance || Boolean(generationAdvice.acquisition_choices?.length)) && (
+        <AcquisitionArgument campaign={campaign} advice={generationAdvice} relevance={relevance ?? null}
+          generationInProgress={Boolean(live || paused)} />
       )}
 
       {generationAdvice?.recommendation && (
@@ -156,9 +163,9 @@ export function CampaignDetailView() {
         </Notice>
       )}
 
-      {(live ?? latest) && (
+      {(live ?? paused ?? latest) && (
         <Link
-          href={`/campaigns/${campaign.id}/executions/${(live ?? latest)!.id}`}
+          href={`/campaigns/${campaign.id}/executions/${(live ?? paused ?? latest)!.id}`}
           className="group rise ring-gradient surface-interactive flex flex-wrap items-center gap-4 overflow-hidden rounded-2xl bg-[linear-gradient(100deg,oklch(0.55_0.2_293/16%),oklch(0.55_0.2_293/4%)_60%,transparent)] p-4 shadow-[var(--shadow-surface)] sm:p-5"
         >
           <span className="brand-mark flex size-11 shrink-0 items-center justify-center rounded-xl text-white">
@@ -170,16 +177,18 @@ export function CampaignDetailView() {
           </span>
           <span className="min-w-0 flex-1 basis-56">
             <span className="block text-[0.9375rem] font-semibold">
-              {live ? "A run is in progress" : (latest?.needs_review || latest?.error_message) ? "Your latest run needs review" : "Your latest drafts are ready for review"}
+              {live ? "A run is in progress" : paused ? "Generation paused by quota" : latest?.delivery_status
+                ? deliveryLabels[latest.delivery_status] : "Latest emails"}
             </span>
             <span className="mt-0.5 block text-xs text-muted-foreground">
               {live
                 ? `Started ${live.started_at ? timeAgo(live.started_at) : "just now"} — open the run and refresh to see its progress.`
-                : `Finished ${latest!.completed_at ? timeAgo(latest!.completed_at) : ""} — ${(latest!.needs_review || latest!.error_message) ? "review the stop reason and any delivered drafts." : "read the drafts and review them before use."}`}
+                : paused ? paused.quota_resume_message
+                : `Finished ${latest!.completed_at ? timeAgo(latest!.completed_at) : ""}`}
             </span>
           </span>
           <span className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-white/[0.06] px-3.5 py-1.5 text-sm font-medium text-violet-100 ring-1 ring-white/10 transition-colors group-hover:bg-white/[0.1] sm:w-auto">
-            {live ? "Open the run" : "Open the emails"}
+            {live || paused ? "Open the run" : "Open the emails"}
             <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
           </span>
         </Link>
@@ -296,7 +305,9 @@ export function CampaignDetailView() {
                           <span className="flex size-7 items-center justify-center rounded-lg bg-white/[0.04] text-[0.6875rem] font-medium text-muted-foreground tabular-nums ring-1 ring-white/[0.06]">
                             {executions.length - index}
                           </span>
-                          <StatusBadge status={execution.status} warning={execution.needs_review || (execution.status === "completed" && Boolean(execution.error_message))} />
+                          <StatusBadge status={execution.status} warning={execution.needs_review || Boolean(execution.quota_resume_message)}
+                            label={execution.quota_resume_message ? "Paused by quota"
+                              : execution.delivery_status ? deliveryLabels[execution.delivery_status] : undefined} />
                           {/* Once per run it is a note, not an alarm - an amber
                               badge on every row turned the table orange. */}
                           {execution.generated_despite_recommendation && (

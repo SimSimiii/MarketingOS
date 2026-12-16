@@ -63,7 +63,7 @@ def _turn_error(message: str) -> ProviderCallError:
         guidance += f" Try again at {retry_at.group(1)} (time reported by Codex)."
     else:
         guidance += " Try again after the quota resets."
-    return ProviderCallError(message, retryable=False, user_message=guidance)
+    return ProviderCallError(message, retryable=False, user_message=guidance, quota_exhausted=True)
 
 
 class CodexNotInstalledError(RuntimeError):

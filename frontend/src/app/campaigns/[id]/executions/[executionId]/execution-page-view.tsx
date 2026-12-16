@@ -40,6 +40,8 @@ export function ExecutionResultView() {
       initialAssets={result.assets}
       initialResult={result.result}
       initialErrorMessage={result.error_message}
+      initialQuotaMessage={result.quota_resume_message ?? null}
+      initialQuotaRole={result.quota_resume_role ?? null}
       startedAt={result.started_at}
       completedAt={result.completed_at}
     />

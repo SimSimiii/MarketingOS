@@ -8,6 +8,7 @@ from app.models.admin import AdminAuditLog, AdminUser
 from app.models.agent_execution import AgentExecution
 from app.models.auth_rate_limit import AuthRateLimit
 from app.models.brand import Brand
+from app.models.brand_campaign_preferences import BrandCampaignPreferences
 from app.models.brand_report import BrandReport
 from app.models.campaign import Campaign
 from app.models.campaign_execution import CampaignExecution
@@ -19,6 +20,7 @@ from app.models.credit import (
     ReversedStripePayment,
 )
 from app.models.email_analysis import EmailAnalysis
+from app.models.email_client_review import EmailClientReview
 from app.models.email_revision import EmailRevision
 from app.models.enums import (
     AdminRole,
@@ -60,6 +62,7 @@ __all__ = [
     "AudienceResearchRow",
     "AuthRateLimit",
     "Brand",
+    "BrandCampaignPreferences",
     "BrandReport",
     "Campaign",
     "CampaignExecution",
@@ -68,6 +71,7 @@ __all__ = [
     "CreditCheckout",
     "CreditTransaction",
     "EmailAnalysis",
+    "EmailClientReview",
     "EmailRevision",
     "ExecutionLog",
     "ExecutionStatus",

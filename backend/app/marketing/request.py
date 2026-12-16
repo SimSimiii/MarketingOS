@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from app.marketing.acquisition import AcquisitionChoice
 from app.marketing.contract import (
     DeliverableContract,
     acquisition_contract,
@@ -63,6 +64,7 @@ class CampaignRequest:
     #: to write for. None leaves the writer to judge it from the request.
     email_tier: EmailTier | None = None
     brand_website_url: str | None = None
+    acquisition_argument: AcquisitionChoice | None = None
 
     @property
     def source_identity_url(self) -> str:
@@ -103,6 +105,18 @@ class CampaignRequest:
                 "email's ask must describe what the reader finds at that page; any other "
                 "action has no button to land on."
             )
+        if argument := self.acquisition_argument:
+            audience_problem = argument.buyer_reason if argument.problem_id else "not verified for this scope"
+            lines.extend([
+                f"User-selected acquisition argument: {argument.argument}",
+                f"Verified audience problem: {audience_problem}",
+                f"Licensed references for this argument: {', '.join(argument.evidence_ids)}.",
+                (
+                    "Translate the chosen argument into a benefit for this audience. Select the most decision-relevant proof "
+                    "from these references and leave process details optional unless they matter to the decision."
+                ),
+                "Keep the selected audience, offer, and documented next step. Do not select another argument.",
+            ])
         if self.channel is not None:
             lines.append(
                 f"Channel: one LinkedIn {self.channel.kind} to {self.channel.recipient_name} "

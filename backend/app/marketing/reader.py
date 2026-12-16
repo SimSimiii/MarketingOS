@@ -19,6 +19,7 @@ idea in the codebase and was buried as a private method of one specialist.
 import asyncio
 import logging
 import statistics
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -53,6 +54,24 @@ _PULL_BY_CLICKS: tuple[tuple[int, int], ...] = (
 def pull_from_clicks(clicks_in_100: int) -> int:
     """Read the historical score scale without reinterpreting old snapshots."""
     return next((score for floor, score in _PULL_BY_CLICKS if clicks_in_100 >= floor), 0)
+
+
+BuyerEditField = Literal["subject", "preview_text", "headline", "body", "call_to_action"]
+
+
+class BuyerReview(BaseModel):
+    route: Literal["keep", "copy", "reframe", "brief"]
+    finding: str = Field(min_length=1, max_length=450)
+    field: BuyerEditField | None = None
+    suggestion: str = Field(default="", max_length=450)
+
+    @model_validator(mode="after")
+    def _require_a_target(self) -> "BuyerReview":
+        if not self.finding.strip() or (self.route != "keep" and not self.suggestion.strip()):
+            raise ValueError("Report a finding and give a specific suggestion for a change.")
+        if (self.route == "copy") != (self.field is not None):
+            raise ValueError("Name exactly one editable field for a copy change.")
+        return self
 
 
 class ReaderAssessment(BaseModel):
@@ -310,6 +329,23 @@ class PanelRead(BaseModel):
 class BlindReader:
     def __init__(self, session: ModelSession) -> None:
         self._session = session
+
+    async def review_purchase(
+        self, email: Email, *, audience: str, can_edit_reply: bool = False,
+        original: Email | None = None, concern: str = "",
+    ) -> BuyerReview:
+        return await self._session.structured(
+            role=ROLE_ID, tier=ModelTier.BALANCED, template="buyer_reader", tools=[], max_turns=1,
+            repair_output=False, schema=BuyerReview,
+            variables={
+                "audience": audience,
+                "email": render_review(email),
+                "can_edit_reply": can_edit_reply,
+                "original": render_review(original) if original else "",
+                "concern": concern,
+            },
+            task="Assess this email as a prospective buyer. Report the single most material finding.",
+        )
 
     async def read(self, email: Email, personas: list[str]) -> PanelRead:
         """Every persona reads the same draft, at the same time.

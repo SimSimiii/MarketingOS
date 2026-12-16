@@ -8,6 +8,8 @@ an implementation detail.
 """
 
 import asyncio
+import json
+import time
 from uuid import UUID
 
 import pytest
@@ -623,22 +625,40 @@ def test_an_audience_can_be_added_without_a_map_or_a_search(client: TestClient):
     assert "you described yourself" in body["map"]["validation_note"]
 
 
-def test_the_minimum_form_saves_and_says_what_research_still_needs(client: TestClient):
-    """A half-written audience is savable, and the receipt is the teacher.
-
-    The alternative - refusing to store anything until the form is complete -
-    duplicates `admission` in a validator and loses the idea the user was in
-    the middle of having."""
+def test_a_concrete_manual_audience_can_be_researched_without_prospecting_inputs(client: TestClient):
     brand = make_brand(client, "Warranty desk")
 
     added = add_audience(client, brand["id"])
 
-    assert added["researchable"] is False
-    assert added["researchability"] == "unresearchable"
-    assert added["researchability_reasons"] == [
-        "No useful observable signal identifies this audience.",
-        "No specific venue or source says where this audience can be found.",
-    ]
+    assert added["researchable"] is True
+    assert added["signals"] == added["where"] == []
+    assert any("Prospect identification needs its own checks" in reason for reason in added["researchability_reasons"])
+    listed = client.get(f"/api/market/{brand['id']}/audience").json()["map"]["segments"][0]
+    assert listed["researchable"] is True
+
+
+def test_the_audience_draft_does_not_save_or_research_until_the_user_confirms(client: TestClient, provider):
+    brand = make_brand(client, "Warranty desk")
+    endpoint = f"/api/market/{brand['id']}"
+    suggestion = {**MINIMUM, "trigger": "Another warranty ticket arrives"}
+    provider.push("audience_draft", json.dumps(suggestion))
+
+    response = client.post(f"{endpoint}/audience/draft", json={
+        "description": "Small Shopify shops handling laptop warranty requests in a shared inbox want shorter tickets.",
+    })
+    assert response.status_code == 202
+    assert response.json()["kind"] == "audience_draft"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        job = client.get(f"{endpoint}/job").json()
+        if job["state"] != "running":
+            break
+        time.sleep(0.02)
+    assert job["state"] == "done", job
+    assert job["audience_draft"]["trigger"] == suggestion["trigger"]
+    assert mapped_names(client, brand["id"]) == []
+    assert len(provider.requests) == 1
+    assert not provider.requests[0].tools
 
 
 def test_one_signal_and_one_venue_make_it_researchable(client: TestClient):
@@ -669,7 +689,7 @@ def test_a_hand_written_audience_never_claims_verified_evidence(client: TestClie
 def test_research_actually_starts_on_an_audience_the_user_added(web_client: TestClient):
     """The other half of the feature: the analysis has to run on it."""
     brand = make_brand(web_client, "Warranty desk")
-    add_audience(web_client, brand["id"], RESEARCHABLE)
+    add_audience(web_client, brand["id"], MINIMUM)
 
     response = web_client.post(
         f"/api/market/{brand['id']}/audience/research",
@@ -679,6 +699,17 @@ def test_research_actually_starts_on_an_audience_the_user_added(web_client: Test
     assert response.status_code == 202, response.text
     assert response.json()["kind"] == "audience_research"
     assert job_for(UUID(brand["id"])) is not None
+
+
+def test_topic_research_does_not_open_prospecting(web_client: TestClient, engine):
+    brand = make_brand(web_client, "Warranty desk")
+    compile_for_brand(engine, brand["id"])
+    add_audience(web_client, brand["id"], MINIMUM)
+    response = web_client.post(
+        f"/api/market/{brand['id']}/audience/prospects", json={"segment": MINIMUM["name"]},
+    )
+    assert response.status_code == 409
+    assert "observable signal" in response.json()["detail"]
 
 
 def test_prospecting_starts_on_an_audience_the_user_added(

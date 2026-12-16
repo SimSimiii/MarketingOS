@@ -55,10 +55,12 @@ class Settings(BaseSettings):
     #: Lambda able to run a campaign at all.
     ai_billing: Literal["subscription", "api"] = "subscription"
     anthropic_model: str = "claude-sonnet-4-6"
-    #: Mirrors app.ai.models.OpenAIModel.SOL - Codex's own default for a
-    #: ChatGPT-authenticated session. Spelled out rather than imported to keep
-    #: settings free of application imports.
-    openai_model: str = "gpt-5.6-sol"
+    #: Mirrors app.ai.models.OpenAIModel.SOL. Settings stay free of provider imports.
+    openai_model: str = "gpt-6.2-sol"
+    first_campaign_model_overrides: dict[Literal[
+        "knowledge_compiler", "rival_scout", "rival_profiler", "audience_cartographer",
+        "audience_researcher", "relevance_analyst", "material_researcher",
+    ], str] = Field(default_factory=dict)
 
     cors_origins: str = "http://localhost:3000"
 

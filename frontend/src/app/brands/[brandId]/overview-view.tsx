@@ -7,9 +7,11 @@ import { positioningSentence } from "./market/positioning-map";
 import { ArrowRight, BookOpen, Compass, Files, Mail, Megaphone, Users } from "lucide-react";
 
 import { BrandKnowledgeDialog } from "./brand-knowledge-dialog";
+import { BrandCampaignDefaults } from "./brand-campaign-defaults";
 import { DraftReviewCard } from "./draft-review-card";
 import { FirstCampaignCard } from "./first-campaign-card";
 import { ProductOffersCard } from "./product-offers-card";
+import { ProductProfile } from "./product-profile";
 import { BrandSectionHeader } from "../brand-ui";
 import { StatusBadge } from "@/components/status-badge";
 import { StatFigure, StatTile } from "@/components/stat-tile";
@@ -30,7 +32,7 @@ export function BrandOverviewView() {
   const { brandId } = useRouteIds();
   const state = usePageData(async () => {
 
-  const [documents, base, market, campaigns, brand, job, review] = await Promise.all([
+  const [documents, base, market, campaigns, brand, job, review, defaults] = await Promise.all([
     api.listKnowledgeDocuments({ brandId }),
     api.getKnowledgeBase({ brandId }).catch(nullIfMissing),
     api.getMarket(brandId).catch(nullIfMissing),
@@ -38,13 +40,15 @@ export function BrandOverviewView() {
     api.getBrand(brandId),
     api.getMarketJob(brandId),
     api.getLatestDraftReview(brandId).catch(() => null),
+    api.getCampaignPreferences(brandId).catch(() => null),
   ]);
-  return { documents, base, market, campaigns, brand, job, review };
+  const sourceReview = brand.product_offer ? await api.getProductSourceReview(brandId).catch(() => null) : null;
+  return { documents, base, market, campaigns, brand, job, review, defaults, sourceReview };
   }, [brandId]);
 
   return (
     <PageData state={state}>
-      {({ documents, base, market, campaigns, brand, job, review }) => {
+      {({ documents, base, market, campaigns, brand, job, review, defaults, sourceReview }) => {
 
   // The API already filtered by brand; the check stays so a stale or
   // unfiltered answer can never show another business's work here.
@@ -63,11 +67,15 @@ export function BrandOverviewView() {
         </CardContent>
       </Card>}
       {!product && <ProductOffersCard brandId={brandId} />}
+      {product && <ProductProfile product={product} base={base} sourceReview={sourceReview} />}
       {(product || ours.length === 0 || job?.kind === "first_campaign") && (
         <FirstCampaignCard key={`first-campaign:${brandId}`} brandId={brandId}
           productUrl={product?.url}
+          hasCampaigns={ours.length > 0}
+          defaults={defaults}
           initialJob={job?.kind === "first_campaign" ? job : null} />
       )}
+      {defaults && <BrandCampaignDefaults key={brandId} brandId={brandId} defaults={defaults} />}
       {base !== null && <DraftReviewCard key={`draft-review:${brandId}`} brandId={brandId} initialJob={review} />}
       <div className="rise-stagger grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {[

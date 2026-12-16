@@ -1,4 +1,4 @@
-import type { MarketJob } from "./types";
+import type { CampaignExecution, MarketJob } from "./types";
 
 const PREPARATION_STEPS = [
   ["sources", "Read the offer sources"],
@@ -19,25 +19,53 @@ export function firstCampaignProgress(job: Pick<MarketJob, "state" | "preparatio
 
 /** Presentation only: keep diagnostics intact, but describe work in customer terms.
  * Used for both saved history and current progress, including older job receipts. */
+type EmailFindings = { clean?: boolean; landed?: boolean; understood?: boolean; read_reported?: boolean; unresolved?: unknown[] };
+export type DeliveryStatus = NonNullable<CampaignExecution["delivery_status"]>;
+export const deliveryLabels: Record<DeliveryStatus, string> = {
+  ready: "Ready to export",
+  ready_with_suggestions: "Ready with suggestions",
+  correction_required: "Correction required",
+};
+
+export function isEditorial(issue: unknown) {
+  return typeof issue === "string" && /^(Editorial note|Editorial review requested): /.test(issue);
+}
+
+export function emailDelivery(email: EmailFindings, readsExpected = true): DeliveryStatus {
+  if (email.clean === false || email.unresolved?.some((issue) => !isEditorial(issue))) return "correction_required";
+  if (email.unresolved?.some(isEditorial) ||
+      ((email.read_reported ?? readsExpected) && (email.landed === false || email.understood === false))) return "ready_with_suggestions";
+  return "ready";
+}
+
 export function executionReview(status: string, result: Record<string, unknown> | null, error: string | null) {
-  const report = (result?.report ?? {}) as { delivered?: number; promised?: number; emails?: { clean?: boolean; landed?: boolean; understood?: boolean; read_reported?: boolean; unresolved?: unknown[] }[] };
+  const report = (result?.report ?? {}) as {
+    delivered?: number; promised?: number; emails?: EmailFindings[];
+    contract_violations?: string[]; reads_expected?: boolean;
+  };
   const reasons: string[] = [];
   const partial = (report.delivered ?? 0) < (report.promised ?? 0);
+  const emailStatuses = report.emails?.map((email) => emailDelivery(email, report.reads_expected)) ?? [];
+  const suggestions = emailStatuses.includes("ready_with_suggestions");
   if (status === "completed") {
     if (error) reasons.push("The run retained drafts after an interrupted step.");
     if (partial) reasons.push("Some requested deliverables are missing.");
+    if (report.contract_violations?.length) reasons.push("Some deliverables do not match the request.");
     if (report.emails?.some((email) => email.clean === false)) reasons.push("Some drafts retain unresolved automatic checks.");
-    else if (report.emails?.some((email) => email.unresolved?.length)) reasons.push("Some drafts retain unresolved strategy or review findings.");
-    if (report.emails?.some((email) => email.read_reported !== false && (email.landed === false || email.understood === false))) reasons.push("Some drafts still need editorial review.");
-    if (["degraded", "budget_exhausted", "cancelled", "failed"].includes(String(result?.run_status)) && !reasons.length) reasons.push("The run finished with unresolved review requirements.");
+    else if (emailStatuses.includes("correction_required")) reasons.push("Some drafts retain unresolved strategy or review findings.");
+    if (["degraded", "budget_exhausted", "cancelled", "failed"].includes(String(result?.run_status)) && !reasons.length && !suggestions) reasons.push("The run finished with unresolved review requirements.");
   }
-  return { needsReview: reasons.length > 0, label: reasons.length ? (partial ? "Partial delivery" : "Drafts need review") : undefined, reasons };
+  const delivery = status === "completed"
+    ? (reasons.length ? "correction_required" : suggestions ? "ready_with_suggestions" : "ready")
+    : null;
+  return { needsReview: reasons.length > 0, label: delivery ? deliveryLabels[delivery] : undefined, suggestions, reasons };
 }
 
 const ACTIVITIES: Record<string, string> = {
   knowledge_compiler: "Preparing brand knowledge",
   strategist: "Planning the campaign",
   email_writer: "Writing the email",
+  claim_reviewer: "Checking the email against sources",
   conversion_critic: "Reviewing the argument",
   blind_reader: "Checking reader understanding",
   preference_judge: "Comparing drafts",

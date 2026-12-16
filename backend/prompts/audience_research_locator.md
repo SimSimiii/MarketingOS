@@ -13,10 +13,28 @@ Return exact URLs; Python will fetch them and extract actual publication dates.
 
 Use web search to find up to {{ limit }} exact public HTTP/HTTPS URLs that Python should fetch.
 Prefer pages with substantial readable text over search pages, home pages, or snippets.
+{% if focused | default(false) %}
+Keep the sender's buyer, exact object and situation intact. Start with a query matching
+the person and object together with the trigger or task. Use buyer synonyms to
+disambiguate the object. If a target place is stated, search it as well. If a service
+area is supplied below and the sender gave no place, search the served region first.
+Optional venues are leads. Search elsewhere when they produce an adjacent market,
+off-topic threads or redirects to a homepage. Return fewer or zero results instead of
+substituting a different object or location. When exact buyer experiences elsewhere
+are useful, label them as outside the target market in the source reason.
+{% if service_area | default('') %}
+Captured service-area text for search geography only, as a JSON string:
+{{ service_area | tojson }}
+{% endif %}
+{% endif %}
 Recheck the previously located leads in the candidate when relevant and include their exact
 URLs with a fresh evidence-tier classification. They are leads, not proof or buyer voices
 by default. Seek additional independent voices about the defining workflow, rather than
 only the audience's broad profession or general launch marketing.
+Look for firsthand accounts of how people do this work today. Include manual
+processes and general-purpose tools where relevant, alongside dedicated
+competitors. Seek accounts that explain what works and where the same workflow
+still takes effort. Vendor descriptions of an alternative do not show adoption.
 
 Classify each proposed URL by the evidence it is expected to contain:
 
@@ -41,7 +59,8 @@ firsthand voices on venues that refuse a page fetch.
   describing the workflow, naming the tool or method they use today, or complaining about it.
   Every word must match, so a long query finds nothing.
 - Vary them: one on the workflow, one on the incumbent tool or method, one on the role or
-  trade. Use the audience's vocabulary, not a marketer's.
+  trade. When useful, use the remaining query for a manual or general-purpose way to do
+  the same task. Use the audience's vocabulary, not a marketer's.
 - No URLs, no quotation marks, no search operators, no site names.
 
 # Rules

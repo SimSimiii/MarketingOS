@@ -50,13 +50,14 @@ from app.runtime.model_session import ModelSession
 
 ROLE_ID = "relevance_analyst"
 MAX_RANKED_EVIDENCE = 30
-INTERPRETATION_VERSION = 32
+INTERPRETATION_VERSION = 33
 # Older failed recovery receipts did not inspect captured source excerpts.
 # Recheck them once; later editorial changes need not repurchase that search.
 RECOVERY_SOURCE_CONTEXT_VERSION = 26
 PRODUCT_PAGE_NOTE = (
     "This email invites readers to view the product page. It does not quote a price, promotion or availability."
 )
+PRICING_PAGE_NOTE = "Invite readers to view the official plans, without quoting prices or promising plan access."
 _PRODUCT_PAGE_EXCLUSION = "Any price, promotion, availability, delivery promise or promise of immediate purchase."
 
 
@@ -146,18 +147,43 @@ def _verified_product_page(scope: FirstEmailScope, ledger: EvidenceLedger) -> bo
         url = urlsplit(scope.product_page_url)
     except ValueError:
         return False
-    return (
-        url.scheme in {"http", "https"} and bool(url.hostname)
-        and url.username is None and url.password is None and not url.fragment
-        and bool(re.search(r"/products?/[^/]+/?$", url.path))
-        and any(
-            entry.id in scope.evidence_ids and entry.source == scope.product_page_url
-            and context_of(entry).source_kind in {"official_documentation", "vendor_statement"}
-            and context_of(entry).claim_scope in {"offer", "capability"}
-            and context_of(entry).verification == "quote_verified_in_material"
-            for entry in ledger.entries
-        )
-    )
+    if (url.scheme not in {"http", "https"} or not url.hostname
+            or url.username is not None or url.password is not None or url.fragment):
+        return False
+    pricing = url.path.rstrip("/").endswith("/pricing") and not url.query
+    if not pricing and not re.search(r"/products?/[^/]+/?$", url.path):
+        return False
+    for entry in ledger.entries:
+        if entry.id not in scope.evidence_ids or entry.source != scope.product_page_url:
+            continue
+        context = context_of(entry)
+        if context.source_kind not in {"official_documentation", "vendor_statement"}:
+            continue
+        if pricing:
+            # A refreshed source can still contain the quote at the exact same
+            # URL. Plan descriptions and listed features can anchor a visit to
+            # the offer page. Claims about price or entitlement need their own proof.
+            describes_offer = (entry.kind is EvidenceKind.PRICE and context.claim_scope == "offer")
+            lists_feature = (entry.kind is EvidenceKind.FEATURE and context.claim_scope in {"offer", "capability"})
+            if ((describes_offer or lists_feature)
+                    and (context.verification == "quote_verified_in_material"
+                         or any(ref.get("source") == entry.source and ref.get("source_type") == "website"
+                                for ref in entry.source_references))):
+                return True
+        elif (context.claim_scope in {"offer", "capability"}
+              and context.verification == "quote_verified_in_material"):
+            return True
+    return False
+
+
+class ValuePropositionProposal(BaseModel):
+    buyer_outcome: str
+    problem_id: str = ""
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class ValueProposition(ValuePropositionProposal):
+    conditions: list[str] = Field(default_factory=list)
 
 
 class RelevanceProposal(BaseModel):
@@ -170,6 +196,7 @@ class RelevanceProposal(BaseModel):
     problem_fits: list[ProblemFitProposal] = Field(default_factory=list)
     segment_objections: list[ObjectionProposal] = Field(default_factory=list)
     silences: list[SilenceProposal] = Field(default_factory=list)
+    value_propositions: list[ValuePropositionProposal] = Field(default_factory=list)
 
 
 class _WholeNeedFit(DefiningNeedFit):
@@ -412,6 +439,7 @@ class RelevanceDossier(BaseModel):
     first_email_scope: FirstEmailScope | None = None
     ranked_relevance: list[RankedRelevanceItem] = Field(default_factory=list)
     problem_fits: list[ProblemFit] = Field(default_factory=list)
+    value_propositions: list[ValueProposition] = Field(default_factory=list)
     segment_objections: list[Objection] = Field(default_factory=list)
     silences: list[DossierSilence] = Field(default_factory=list)
     evidence: list[DossierEvidence] = Field(default_factory=list)
@@ -421,6 +449,14 @@ class RelevanceDossier(BaseModel):
     #: answered. Reusable only for the same knowledge/research inputs.
     verified_product_questions: list[str] = Field(default_factory=list)
     recommendation: CampaignRecommendation | None = None
+
+    def uses_current_interpretation(self) -> bool:
+        # Version 33 adds a recovery path for blocked guided drafts; ordinary
+        # audience assessments and already approved scopes retain their meaning.
+        return self.interpretation_version == INTERPRETATION_VERSION or (
+            self.interpretation_version == 32
+            and (self.first_email_scope is None or self.first_email_scope.status == "addressed")
+        )
 
     def product_gaps_to_verify(self) -> list[str]:
         fit = self.defining_need_fit
@@ -492,8 +528,8 @@ class RelevanceAnalyst:
             capability_profile=capability_profile,
             required_capability_ids=research.definition.required_product_capabilities,
             preferred_evidence_ids=preferred_evidence_ids,
-            query=f"{research.audience_name} " + " ".join(item.statement for item in research.problems),
-            problem_queries=[research.audience_name,
+            query=" ".join([draft_request, research.audience_name, *(item.statement for item in research.problems)]),
+            problem_queries=[*([draft_request] if draft_request else []), research.audience_name,
                              *(item.description for item in research.definition.required_workflow_signals),
                              *(item.statement for item in research.problems)],
             compact=compact,
@@ -519,7 +555,8 @@ class RelevanceAnalyst:
             },
             task=(
                 "Return one campaign-independent relevance dossier. Select and license; "
-                "do not write an angle, subject, opening, CTA, sequence, or email copy. "
+                "Describe supported buyer workflows when complementary capabilities serve the same result. "
+                "Do not write a subject, opening, CTA, sequence, or email copy. "
                 "Use only the exact evidence and problem ids supplied."
             ),
             schema=(
@@ -531,7 +568,7 @@ class RelevanceAnalyst:
             tools=[],
         )
         scope = proposal.first_email_scope
-        if compact and draft_request and scope and scope.status == "addressed" and not scope.unmet_user_requirements:
+        if compact and draft_request and scope and scope.workflow.strip() and not scope.unmet_user_requirements:
             withheld = {item.evidence_id for item in proposal.ranked_relevance
                         if item.band is RelevanceBand.WITHHOLD}
             evidence = json.loads(product_context)["selected_evidence_ledger"]
@@ -545,14 +582,14 @@ class RelevanceAnalyst:
                     "scope": scope.model_dump_json(),
                     "evidence": json.dumps(offered, ensure_ascii=False),
                 },
-                task="Independently verify one practical workflow through the exact offer it uses.",
+                task="Verify the proposed workflow or salvage one narrower use for the same buyer and offer.",
                 schema=FirstEmailScope,
                 tools=[],
             )
             if (not set(reviewed.evidence_ids) <= {item["id"] for item in offered}
                     or (scope.product_page_url and reviewed.status == "addressed"
                         and reviewed.product_page_url != scope.product_page_url)):
-                reviewed = FirstEmailScope(status="unknown")
+                reviewed = scope.model_copy(update={"status": "unknown"})
             reviewed.excluded_promises = list(dict.fromkeys(
                 [*scope.excluded_promises, *reviewed.excluded_promises]
             ))
@@ -573,7 +610,7 @@ class RelevanceAnalyst:
             capability_profile_version=capability_profile_version,
             company_qualifications=company_qualifications or [],
             qualification_fingerprint=qualification_fingerprint,
-            audience_scope=audience_scope if compact else None,
+            audience_scope=audience_scope,
             draft_request=draft_request,
         )
 
@@ -927,6 +964,46 @@ def normalize_dossier(
             why="Selected for the documented first-email scope; not proof of complete audience fit.",
         ) for id_ in dict.fromkeys(scope.evidence_ids) if id_ not in already_ranked)
 
+    supported_problems = {
+        fit.problem_id: fit for fit in fits
+        if fit.verdict in {FitVerdict.ADDRESSED, FitVerdict.SOLVED}
+        and not fit.blocked_by and problems_by_id[fit.problem_id].grounding is Grounding.GROUNDED
+    }
+    mechanisms = {
+        item.evidence_id: evidence_by_id[item.evidence_id]
+        for item in ranked if item.band in {RelevanceBand.LEAD, RelevanceBand.SUPPORT}
+        and item.evidence_id not in unlicensed_for_copy
+        and evidence_by_id[item.evidence_id].kind in {EvidenceKind.FEATURE, EvidenceKind.INTEGRATION}
+        and context_of(evidence_by_id[item.evidence_id]).claim_scope not in {"comparison", "launch", "customer_outcome"}
+    }
+    value_propositions: list[ValueProposition] = []
+    seen_value_problems: set[str] = set()
+    for candidate in proposal.value_propositions:
+        outcome = candidate.buyer_outcome.strip()
+        problem_id = candidate.problem_id.strip()
+        ids = list(dict.fromkeys(candidate.evidence_ids))
+        fit = supported_problems.get(problem_id)
+        hypothesis = (not problem_id and not research.problems and need_status == "addressed"
+                      and bool(core_support) and not missing and not alternative)
+        workflow_ids = fit.evidence_ids if fit else need_evidence if hypothesis else []
+        if (not outcome or len(outcome) > 280 or problem_id in seen_value_problems
+                or not 2 <= len(ids) <= 4 or not set(ids) <= mechanisms.keys()
+                or not set(ids) <= set(workflow_ids)
+                or len({fold(mechanisms[ref].claim) for ref in ids}) < 2):
+            counts.dropped_items += 1
+            warnings.append("Dropped a value proposition without separate licensed mechanisms for the same supported workflow.")
+            continue
+        conditions = [fit.caveat] if fit and fit.caveat else []
+        if hypothesis or set(ids) & set(need_evidence):
+            conditions.extend(need_fit.setup_conditions)
+        value_propositions.append(ValueProposition(
+            buyer_outcome=outcome, problem_id=problem_id, evidence_ids=ids,
+            conditions=list(dict.fromkeys(conditions)),
+        ))
+        seen_value_problems.add(problem_id)
+        if len(value_propositions) == 3:
+            break
+
     referenced = set(need_evidence)
     referenced.update(item.evidence_id for item in ranked)
     for fit in fits:
@@ -954,6 +1031,7 @@ def normalize_dossier(
         defining_need_fit=need_fit,
         ranked_relevance=ranked,
         problem_fits=fits,
+        value_propositions=value_propositions,
         segment_objections=objections,
         silences=silences,
         evidence=evidence_snapshot,
@@ -968,6 +1046,10 @@ def normalize_dossier(
             companies=company_qualifications or [],
             ledger=ledger,
         )
+        allowed = set(dossier.recommendation.allowed_evidence_ids)
+        dossier.value_propositions = [
+            value for value in dossier.value_propositions if set(value.evidence_ids) <= allowed
+        ]
         scope = proposal.first_email_scope
         if draft_request:
             dossier.first_email_scope = (scope or FirstEmailScope()).model_copy(update={
@@ -977,18 +1059,24 @@ def normalize_dossier(
             })
         if (draft_request and scope and scope.status == "addressed" and scope.workflow.strip()
                 and not scope.unmet_user_requirements and not (scope.audience_decision_question or "").strip()):
-            allowed = set(dossier.recommendation.allowed_evidence_ids)
             refs = set(scope.evidence_ids)
             mechanism = any(entry.id in refs and entry.kind in {EvidenceKind.FEATURE, EvidenceKind.INTEGRATION}
                             for entry in ledger.entries)
             if refs and refs <= allowed and mechanism and (
                 not scope.product_page_url or _verified_product_page(scope, ledger)
             ):
-                trial = dossier.model_copy(update={"defining_need_fit": DefiningNeedFit(
-                    status="addressed", evidence_ids=scope.evidence_ids,
-                    supported_core_workflow=scope.workflow,
-                )})
-                scoped = recommend_campaign(trial, profile=capability_profile, research=research,
+                # The reviewed scope licenses this use. Broader research fits
+                # and silences remain on the dossier for audience decisions.
+                trial = dossier.model_copy(update={
+                    "defining_need_fit": DefiningNeedFit(
+                        status="addressed", evidence_ids=scope.evidence_ids,
+                        supported_core_workflow=scope.workflow,
+                    ),
+                    "problem_fits": [],
+                    "silences": [],
+                })
+                scoped = recommend_campaign(trial, profile=capability_profile,
+                                           research=research.model_copy(update={"problems": []}),
                                            companies=company_qualifications or [], ledger=ledger)
                 if scoped.readiness in {CampaignReadiness.GO, CampaignReadiness.GO_NARROW}:
                     dossier.first_email_scope = scope.model_copy(update={
@@ -1035,13 +1123,16 @@ def recommendation_for_request(dossier: RelevanceDossier, request: str) -> Campa
             or not scope.request or scope.request != request or not scope.workflow.strip()
             or not scope.evidence_ids or not set(scope.evidence_ids) <= set(recommendation.allowed_evidence_ids)):
         return recommendation
+    next_action = "Draft this documented use. Treat recipient circumstances as unconfirmed."
+    if scope.product_page_url:
+        next_action = (PRICING_PAGE_NOTE if urlsplit(scope.product_page_url).path.rstrip("/").endswith("/pricing")
+                       else PRODUCT_PAGE_NOTE)
     return recommendation.model_copy(update={
         "state": RecommendationState.RECOMMENDED_NARROW,
         "readiness": CampaignReadiness.GO_NARROW,
         "eligible_subsegment": scope.workflow,
         "reasons": ["Verified product facts support this first-email scope: " + scope.workflow],
-        "recommended_next_action": (PRODUCT_PAGE_NOTE if scope.product_page_url else
-                                    "Draft this documented use. Treat recipient circumstances as unconfirmed."),
+        "recommended_next_action": next_action,
         "override_risk": "This draft does not establish the broader audience hypothesis or qualify any recipient.",
     })
 

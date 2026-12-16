@@ -59,6 +59,25 @@ stated purpose. Fit them into the argument in natural language with the original
 attribution and scope. When a proof cannot be stated accurately in context,
 narrow the claim or adapt the argument. Keep the ask in the CTA and use the
 last body paragraph to give the reader a reason to take it.
+Use the benefit to decide which part of the proof to tell. The other assigned
+references are available to substantiate the draft. Mention implementation,
+artifact counts and procedural steps only when they help this reader decide.
+Lead with the documented consequence for the buyer's offer or decision. Show a
+planned before and after if it makes the difference visible, and explain how
+the operation supports that difference without promising a measured gain.
+For a reply-only ask, make it natural to answer and give the reader a reason
+to continue the conversation. Only offer something in return when the brief
+and sources support that follow-up.
+Use any reply rationale to make the one question specific to the buyer decision.
+Ask for the smallest meaningful answer. If the sender fixed the wording, put the
+reason to care in the preceding copy.
+For guided acquisition, use the selected presentation and preserve the specific
+supported operation or artifact named as the primary differentiator. Connect it
+to the buying decision. A generic product-category label cannot do that work.
+When using the brief's decision example, carry its same detail through the
+operation and the concrete result. Show the difference in the buyer's decision
+using that example. Avoid opening with an example and then switching to general
+claims about the process. Keep a hypothetical example visibly hypothetical.
 Use supported examples when a list helps the reader. A dated release note's list
 does not establish today's total. Before returning the email, remove any setting
 or step whose absence would leave the buying argument just as convincing.
@@ -74,15 +93,37 @@ language (for example, "Lien affilié." in French). Do not turn that note into a
 introduction of the sender or claim a commission rate, discount or personal use.
 {% else %}
 Write in the voice of the business selling the offer. Make the benefit worth acting
-on and invite the one supported next step from the brief: buy, sign up, start the
-trial or book the demo. Use the exact planned destination, and avoid promising
-access, prices, a free tier, a direct checkout or results without evidence.
-Name the actual commercial action in the button label when its destination supports
-it. A signup link should invite signup, a trial link should invite starting the trial,
-and a sales contact link should invite contacting sales. An informational page can
-invite exploring its documented offer when that is the planned decision.
-State a documented trial as the invitation. Tie a feature or outcome to that trial
-only when a source explicitly confirms access to it on that route.
+on and invite the one supported next step from the brief. For an introductory
+email about a product workflow, describe what the reader can do and why it helps.
+Include a plan name, price, trial or promotion only when it helps the reader
+decide, is needed to qualify the claim or action, or was requested. Omit
+secondary features even when they appear in the same quote as the main benefit.
+If a plan is named, make clear which capabilities it includes; readers can
+infer a connection across paragraphs and from the subject or preview.
+Use the exact planned destination. Label an explanatory page with what the reader
+can learn there, a pricing page with an invitation to explore the plans, and
+a signup, trial, demo or contact link with its actual action. A pricing CTA
+does not require repeating plans or prices in the body. When it invites a
+general plan comparison, keep the subject and preview about the buyer's job
+without promising the page identifies which plan unlocks the workflow.
+If the destination lists service packages or styles and the reader must choose
+one or open a separate form to order, label the button as viewing those options.
+Use the destination's actual first action even if the merchant labels the same
+link elsewhere as an invitation to order immediately.
+When the sources establish a link to a service page without showing what is on
+arrival, invite readers to view the service options. A navigation label alone
+does not establish booking, a particular listing or an available appointment on that page.
+Once the body has given the reader a reason to compare plans, the button
+can carry that invitation on its own. Skip a paragraph summarizing the
+pricing page if it would simply repeat the button or add an optional plan.
+Prefer a specific invitation over "Learn more" when the destination supports it.
+Avoid promising access, a free tier, a direct checkout or results without evidence.
+If the audience's market is unspecified and the storefront is regional, name
+the market only if literal sources establish it. For a local service, qualify
+the invitation with its verified service-area condition even when the link
+only shows options. Never infer that the reader's address qualifies.
+When the brief selects a trial, invite starting it. Tie a feature or outcome to
+that trial only when a source explicitly confirms access to it on that route.
 {% endif %}
 {% endif %}
 
@@ -94,6 +135,11 @@ proposition and sell that; do not sell the act of evaluating our evidence.
 
 When the brief supplies reader value, explain its supported mechanism and useful consequence,
 checking the quoted evidence rather than treating the strategist's interpretation as proof.
+For acquisition, keep the conditions that make the described use suitable for
+the buyer. When the source says that an external recipient can see data beyond
+what they are asked to submit, qualify an example of sharing with that recipient
+in the body. Explain the verified sharing or visibility condition briefly, or
+choose a supported example that does not depend on external access.
 {% if not guided_acquisition %}
 In the opening paragraph, show the first concrete task the reader can do or decision they
 can make with the product. Give the supported mechanism or result next. For a read-only
@@ -408,12 +454,18 @@ Promise a specific trial capability only when the sources connect it to the tria
 
 {{ selling_facts }}
 
+{% if guided_acquisition %}
+Use these as source context for the selected argument. A page can establish
+the destination or qualify a fact without supplying extra points for the pitch.
+Keep optional plan terms, prices and unrelated benefits out of the email.
+{% else %}
 These are the strongest true facts on the page your button leads to: its price, what buyers say,
 what it is known for, what takes the risk away. They are yours to spend, whatever the brief
 assigned: it chose the argument, not the ceiling. Use the ones that make this reader want it more,
 and put the best of them where it will be read, not at the end. They count as part of the evidence
 list further down. Where the summary there says no price or guarantee was found, these facts are
 the answer: that summary lists subscription plans and says nothing about this page.
+{% endif %}
 
 {% endif %}
 # Everything else that is true about this business
@@ -616,6 +668,17 @@ email and can stay the same across the sequence. This is not an additional comme
 argument or permission to invent commission terms. Keep the body focused on the reader's job.
 {% endif %}
 Everything after `BODY:` belongs to those argument paragraphs; no commentary or extra fields.
+{% if guided_acquisition and not affiliate_purchase %}
+Before returning an introductory email with an informational CTA, check the
+subject, preview and body for plan names and terms. Keep one only if the user
+requested it, the commercial term itself is the selected reason to act, or
+the chosen promise would be misleading without it. A brief that cites a named
+plan to establish what is on a pricing page does not ask you to pitch that
+plan. State the narrower supported operation when a secondary input would
+require plan detail. For example, a quote about creating invoices from tracked
+time, fees and expenses can support "turn tracked hours into an invoice" when
+that is the selected job and the broader details are unnecessary.
+{% endif %}
 
 Shape of a valid answer — the labels exactly as above, then the body, and nothing else. This
 example body is cut short to show the shape; yours runs 90 to 200 words:

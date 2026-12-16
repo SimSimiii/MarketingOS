@@ -197,8 +197,8 @@ def test_the_rendered_email_is_complete_enough_to_send_untouched():
     assert rendered.startswith("Subject: Your release notes, written for you")
     assert "Preview text: from the commits you already pushed" in rendered
     assert "\nHi there,\n" in rendered
-    # The ask reaches the clipboard - as its own line, ready to be hyperlinked.
-    assert "\nStart free →\n" in rendered
+    # The ask reaches the clipboard without a dangling arrow when no URL is supplied.
+    assert "\nStart free\n" in rendered
     assert "\n- The team" in rendered
     assert rendered.rstrip().endswith("P.S. The free tier stays free after the trial.")
 

@@ -76,6 +76,7 @@ export interface Campaign {
   last_run_at: string | null;
   /** Finished processing with an incomplete or degraded deliverable. */
   last_run_needs_review?: boolean;
+  last_run_delivered_emails?: number;
 }
 
 export interface CampaignCreateRequest {
@@ -481,6 +482,9 @@ export interface GeneratedAsset {
 }
 
 export interface CampaignExecution {
+  delivery_status?: "ready" | "ready_with_suggestions" | "correction_required" | null;
+  quota_resume_message?: string | null;
+  quota_resume_role?: string | null;
   id: string;
   campaign_id: string;
   status: ExecutionStatus;
@@ -1341,6 +1345,8 @@ export interface AudienceResearchProblem {
   review_notes?: string[];
   cost: string;
   cost_evidence: AudienceEvidenceReference | null;
+  importance_signals?: import("./api-schema").ApiSchemas["ProblemImportanceSignal"][];
+  current_method?: import("./api-schema").ApiSchemas["ReportedMethod"] | null;
 }
 
 export interface AudienceBuyerPhrase {
@@ -1529,6 +1535,7 @@ export interface RelevanceDossier {
   } | null;
   ranked_relevance: RankedRelevance[];
   problem_fits: RelevanceProblemFit[];
+  value_propositions?: import("./api-schema").ApiSchemas["ValueProposition"][];
   segment_objections: RelevanceObjection[];
   silences: RelevanceSilence[];
   evidence: RelevanceEvidence[];
@@ -1604,6 +1611,7 @@ export interface CampaignGenerationAdvice {
   override_required: boolean;
   can_generate: boolean;
   user_message: string;
+  acquisition_choices?: import("./api-schema").ApiSchemas["AcquisitionChoice"][];
 }
 
 export interface RelevanceStatus {
@@ -1671,6 +1679,7 @@ export interface MarketJob {
   objective?: string;
   preparation_steps?: import("./api-schema").ApiSchemas["JobStatusRead"]["preparation_steps"];
   audience_attempt?: number;
+  audience_draft?: import("./api-schema").ApiSchemas["AudienceDraftSuggestion"] | null;
 }
 export interface CompilationStatus {
   state: "idle" | "running" | "completed" | "failed";

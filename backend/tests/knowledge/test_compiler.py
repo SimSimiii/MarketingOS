@@ -70,6 +70,26 @@ def test_compact_reading_keeps_the_starter_kit_ahead_of_refills():
     assert any(reading.document.id == "kit" for batch in plan.batches for reading in batch)
 
 
+def test_compact_reading_keeps_service_conditions_ahead_of_long_marketing_pages():
+    from app.knowledge.compiler import _readings
+
+    site = "https://example.com"
+    conditions = "Ship from the United States only. Shipping and handling costs $30."
+    mechanism = "Shoes with sewn-on soles can typically be resoled."
+    docs = [Document(id="repair", title="Repair", source=f"{site}/shoe-repair.html",
+                     content=f"# Repair\n\n{mechanism}\n\n" + "Care suggestions.\n\n" * 500)]
+    docs.extend(Document(id=str(i), title="Guide", source=f"{site}/blog/guide-{i}",
+                         content="Common repair advice.\n\n" * 1000) for i in range(4))
+    docs.append(Document(id="home", title="Home", source=f"{site}/", content=PAGE + "Home details.\n\n" * 640))
+    docs.append(Document(id="faq", title="FAQ", source=f"{site}/repair-frequently-asked-questions.html",
+                         content=f"# Can I ship from abroad?\n\n{conditions}\n\n" + "Additional detail.\n\n" * 257))
+    plan = _readings(SourceCorpus.from_documents(docs), 14_000, 28_000, balanced=True)
+    readings = [reading for batch in plan.batches for reading in batch]
+    assert len(plan.batches) <= 2
+    assert any(conditions in reading.text for reading in readings)
+    assert any(mechanism in reading.text for reading in readings)
+
+
 def profile_answer() -> str:
     return json.dumps(
         {

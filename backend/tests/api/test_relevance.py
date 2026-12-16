@@ -9,8 +9,12 @@ from fastapi.testclient import TestClient
 from sqlmodel import Session
 
 import app.api.routes.market as market_routes
+from app.knowledge.ledger import EvidenceContext
+from app.knowledge.store import ArtifactScope, ArtifactStore
+from app.market.audience_discovery import product_fingerprint
 from app.market.audience_research import AudienceProblem, AudienceResearch
 from app.market.claims import ClaimAxis
+from app.market.demand import AudienceSegment, DemandMap, audience_fingerprint
 from app.market.positioning import AxisReading, PositioningMap, Territory
 from app.market.qualification import (
     AudienceDefinition,
@@ -127,6 +131,49 @@ def test_closed_dossier_model_override_does_not_pin_an_unused_web_research_role(
     assert provider.calls_by_role["material_researcher"] == 0
 
 
+def test_manual_dossier_uses_confirmed_scope_even_without_research_observations(
+    client, engine, provider, monkeypatch,
+):
+    monkeypatch.setattr(market_routes, "engine", engine)
+    brand = make_brand(client)
+    brand_id = UUID(brand["id"])
+    prepare_inputs(engine, str(brand_id))
+    description = {
+        "name": "Repair shops",
+        "organization": "Repair shops with a local storefront",
+        "workflow": "Posting repair updates by hand",
+        "need": "Send repair updates sooner",
+        "trigger": "A repair is completed",
+    }
+    assert client.post(f"/api/market/{brand_id}/audience/segments", json=description).status_code == 201
+    with Session(engine) as session:
+        store = MarketStore(session)
+        selected = store.latest_map(brand_id).named(description["name"])
+        store.save_research(brand_id, AudienceResearch(
+            audience_name=selected.name, audience_fingerprint=audience_fingerprint(selected),
+            candidate_kind="core",
+        ), store.latest_map_row(brand_id))
+    proposal = json.loads(answer())
+    proposal["problem_fits"] = []
+    proposal["defining_need_fit"] = {
+        "status": "partial", "evidence_ids": ["E1"],
+        "supported_core_workflow": description["need"],
+        "unverified_requirements": ["Guarantee updates within one minute."],
+        "caveat": "The evidence makes no timing guarantee.",
+    }
+    provider.set_default("relevance_analyst", json.dumps(proposal))
+    response = client.post(f"/api/market/{brand_id}/audience/relevance", json={"segment": description["name"]})
+    assert response.status_code == 202, response.text
+    assert await_market_job(client, str(brand_id))["state"] == "done"
+    prompt = provider.requests_for("relevance_analyst")[0].system_prompt
+    assert all(value in prompt for key, value in description.items() if key != "name")
+    saved = client.get(f"/api/market/{brand_id}/audience/relevance/latest", params={"segment": description["name"]}).json()
+    fit = saved["dossier"]["defining_need_fit"]
+    assert fit["status"] == "addressed"
+    assert fit["unverified_requirements"] == []
+    assert "Guarantee updates within one minute." in fit["decision_gaps"]
+
+
 @pytest.mark.parametrize("old_receipt", [False, True])
 def test_recovery_attempt_receipt_survives_only_unchanged_inputs(client, engine, provider, monkeypatch, old_receipt):
     monkeypatch.setattr(market_routes, "engine", engine)
@@ -157,6 +204,93 @@ def test_recovery_attempt_receipt_survives_only_unchanged_inputs(client, engine,
     with Session(engine) as db:
         assert not MarketStore(db).latest_dossier(brand_id, "Repair shops")[1].verified_product_questions
     assert provider.calls_by_role["material_researcher"] == 0
+
+
+@pytest.mark.parametrize("replacement", ["same", "changed", "omitted"])
+def test_dossier_rebinds_only_current_product_proof_and_reuses_buyer_research(
+    client, engine, provider, monkeypatch, replacement,
+):
+    monkeypatch.setattr(market_routes, "engine", engine)
+    market_service._jobs.clear()
+    brand_id = UUID(make_brand(client)["id"])
+    audience = "Repair shops"
+    prepare_inputs(engine, str(brand_id))
+    scope = ArtifactScope(brand_id=brand_id)
+    source_cache = [{"url": "https://example.test/repair", "content": "Saved market evidence."}]
+    with Session(engine) as db:
+        service = market_service.MarketService(db)
+        artifact_store = ArtifactStore(db)
+        artifacts = artifact_store.load(scope).artifacts
+        integration = artifacts.evidence.entries[1]
+        integration.source = "https://notewright.example/"
+        integration.context = EvidenceContext(
+            subject="Notewright", source_kind="official_documentation", claim_scope="capability",
+        )
+        artifact_store.save(scope, artifacts, "same pages")
+        _, profile = service.ensure_capability_profile(brand_id)
+        original_id = profile.capabilities[0].id
+        segment = AudienceSegment(
+            name=audience, organization="Repair business", workflow="Publish release notes",
+            need="Read changes from GitHub and GitLab",
+            definition=AudienceDefinition(required_product_capabilities=[original_id]),
+        )
+        other = segment.model_copy(update={
+            "name": "A different buyer", "organization": "An unrelated team", "workflow": "Audit a repository",
+        })
+        old_map = service.store.save_map(brand_id, DemandMap(
+            segments=[segment, other], product_fingerprint=product_fingerprint(profile),
+            source_cache=source_cache,
+        ))
+        research = AudienceResearch(
+            audience_name=audience, audience_fingerprint=audience_fingerprint(segment),
+            candidate_kind="adjacent", definition=segment.definition,
+            problems=[AudienceProblem(id="P1", statement="Preparing release notes takes an hour.")],
+        )
+        old_research_id = service.store.save_research(brand_id, research, old_map).id
+        if replacement == "changed":
+            integration.verbatim = "Connect GitHub and GitLab using the Notewright API."
+        elif replacement == "omitted":
+            artifacts.evidence.entries.remove(integration)
+        artifact_store.save(scope, artifacts, "same pages")
+        _, current = service.ensure_capability_profile(brand_id)
+        current_ids = [item.id for item in current.capabilities]
+        assert (original_id in current_ids) is (replacement == "same")
+
+    provider.set_default("relevance_analyst", answer())
+    provider.set_default("audience_cartographer", json.dumps({"candidates": [{
+        "candidate_id": 0, "required_product_capabilities": current_ids,
+        "reason": "Check Git repository support in the new catalogue.",
+    }]}))
+    endpoint = f"/api/market/{brand_id}/audience/relevance"
+    assert client.post(endpoint, json={"segment": audience}).status_code == 202
+    assert await_market_job(client, str(brand_id))["state"] == "done"
+    assert client.post(endpoint, json={"segment": audience}).json()["state"] == "done"
+    assert provider.calls_by_role["audience_cartographer"] == (replacement != "same")
+    assert provider.calls_by_role["audience_researcher"] == 0
+    assert provider.calls_by_role["relevance_analyst"] == 1
+    assert all(call.tools == [] for call in provider.requests_for("audience_cartographer"))
+    with Session(engine) as db:
+        service = market_service.MarketService(db)
+        receipt = service.relevance_status(brand_id, audience)
+        current_map = service.store.compiled_map(brand_id)
+        updated = current_map.named(audience)
+        saved, reused = service.store.latest_research(brand_id, audience)
+        assert receipt.status == "current"
+        assert receipt.dossier.knowledge_id == current.knowledge_id
+        assert receipt.dossier.audience_research_id == saved.id
+        assert updated.name == audience
+        assert (updated.organization, updated.workflow, updated.need) == (segment.organization, segment.workflow, segment.need)
+        assert current_map.source_cache == source_cache
+        assert current_map.named(other.name).definition == other.definition
+        assert reused.problems[0].statement == research.problems[0].statement
+        assert reused.researched_at == research.researched_at
+        assert reused.definition.required_product_capabilities == (current_ids or [original_id])
+        assert (saved.id != old_research_id) is (replacement == "changed")
+        assert (receipt.dossier.recommendation.readiness == "DISCOVERY_ONLY") is (replacement == "omitted")
+    if replacement == "omitted":
+        assert client.post(endpoint + "/rebuild", json={"segment": audience}).status_code == 202
+        assert await_market_job(client, str(brand_id))["state"] == "done"
+        assert provider.calls_by_role["audience_cartographer"] == 1
 
 
 def test_status_and_generation_report_all_missing_prerequisites(client: TestClient):
@@ -323,6 +457,72 @@ def test_capability_profile_is_versioned_editable_and_evidence_bounded(
         f"/api/market/{brand['id']}/capability-profile"
     ).json()
     assert latest["id"] == second["id"]
+
+
+def test_dossier_keeps_an_audience_capability_after_knowledge_rephrases_the_same_proof(
+    client, engine, provider, monkeypatch,
+):
+    monkeypatch.setattr(market_routes, "engine", engine)
+    market_service._jobs.clear()
+    brand_id = UUID(make_brand(client)["id"])
+    prepare_inputs(engine, str(brand_id))
+    scope = ArtifactScope(brand_id=brand_id)
+    with Session(engine) as db:
+        artifacts = ArtifactStore(db).load(scope).artifacts
+        integration = artifacts.evidence.entries[1]
+        integration.source = "https://notewright.example/"
+        integration.context = EvidenceContext(
+            subject="Notewright", source_kind="vendor_statement", claim_scope="capability",
+            limitations="The passage does not list other integrations.",
+        )
+        ArtifactStore(db).save(scope, artifacts, "original")
+        _, profile = market_service.MarketService(db).ensure_capability_profile(brand_id)
+        original_capability = profile.capabilities[0]
+        # Older profile editing round-tripped generated entries as maintained.
+        MarketStore(db).save_capability_profile(brand_id, profile.model_copy(update={"capabilities": [
+            original_capability.model_copy(update={"origin": "maintained", "note": "Reviewed by the owner."}),
+        ]}))
+        research = AudienceResearch(
+            audience_name="Repair shops", candidate_kind="adjacent",
+            definition=AudienceDefinition(required_product_capabilities=[original_capability.id]),
+            problems=[AudienceProblem(id="P1", statement="Prepare release notes faster.")],
+        )
+        research_row = MarketStore(db).save_research(brand_id, research, None)
+        research_id = research_row.id
+        integration.id = "E7"
+        integration.claim = "Notewright's API works with GitHub and GitLab."
+        integration.context.source_kind = "official_documentation"
+        integration.context.limitations = ""
+        ArtifactStore(db).save(scope, artifacts, "recompiled")
+
+    provider.set_default("relevance_analyst", answer())
+    endpoint = f"/api/market/{brand_id}/audience/relevance"
+    response = client.post(endpoint, json={"segment": "Repair shops"})
+    assert response.status_code == 202, response.text
+    assert await_market_job(client, str(brand_id))["state"] == "done"
+    with Session(engine) as db:
+        store = MarketStore(db)
+        _, profile = store.latest_capability_profile(brand_id)
+        capability = profile.capability(original_capability.id)
+        assert capability.state == "verified"
+        assert capability.label == original_capability.label
+        assert capability.note == "Reviewed by the owner."
+        assert "does not list other integrations" in capability.description
+        assert [ref.evidence_id for ref in capability.evidence] == ["E7"]
+        assert store.latest_research(brand_id, "Repair shops")[0].id == research_id
+        _, dossier = store.latest_dossier(brand_id, "Repair shops")
+        assert dossier.recommendation.readiness in {"GO", "GO_NARROW"}
+
+    profile_url = f"/api/market/{brand_id}/capability-profile"
+    saved = client.get(profile_url).json()
+    edited = client.post(profile_url, json={
+        "capabilities": saved["capabilities"],
+        "claims": saved["claims"],
+        "constraints": [{"id": "test-boundary", "statement": "Verify account access with the buyer."}],
+    })
+    assert edited.status_code == 200, edited.text
+    refreshed = client.get(profile_url).json()
+    assert next(item for item in refreshed["capabilities"] if item["id"] == original_capability.id)["state"] == "verified"
 
 
 def test_pre_extractor_company_result_is_returned_as_stale_unverified(

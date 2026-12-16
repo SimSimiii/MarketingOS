@@ -22,8 +22,9 @@ from app.runtime.exceptions import OutputValidationError
 from app.runtime.model_session import ModelSession
 
 ROLE_ID = "claim_reviewer"
-REVIEW_VERSION = 4
+REVIEW_VERSION = 5
 MAX_FACT_CHARS = 48_000
+SOURCE_OPENING_CHARS = 2400
 
 
 class Citation(BaseModel):
@@ -119,14 +120,14 @@ def offer_source_excerpts(
 def _review_material(
     email: Email, brief: EmailBrief, artifacts: KnowledgeArtifacts, corpus: SourceCorpus | None,
 ) -> tuple[list[dict], dict[str, str]]:
-    selected = {*brief.evidence_ids, *brief.next_step_evidence_ids}
+    selected = {*brief.evidence_ids, *brief.next_step_evidence_ids, *brief.purchase_condition_evidence_ids}
     if (brief.affiliate_purchase or brief.own_offer_acquisition) and brief.merchant_offer_url:
         selected.update(artifacts.selling_facts(
             brief.merchant_offer_url, excluded_ids=frozenset(brief.forbidden_evidence_ids),
         ).ids)
     eligible = [entry for entry in artifacts.evidence.entries
                 if entry.id not in brief.forbidden_evidence_ids]
-    eligible.sort(key=lambda entry: entry.id not in selected)
+    eligible.sort(key=lambda entry: (entry.id not in selected, entry.id not in brief.purchase_condition_evidence_ids))
     sources: dict[str, str] = {}
     facts: list[dict] = []
     size = 0
@@ -169,6 +170,20 @@ def proposition_source_excerpts(
         ("action", f"{brief.call_to_action} {brief.next_step_value}", 2),
     )
     excerpts: dict[str, str] = {}
+    # A mechanism's proof can live far from the document's prerequisites.
+    # Keep the introductions of its source pages even if search ranks the
+    # implementation steps higher, or the CTA leads to a different page.
+    if brief.affiliate_purchase or brief.own_offer_acquisition:
+        evidence_ids = value.evidence_ids or brief.evidence_ids
+        evidence_sources = {
+            entry.source for evidence_id in evidence_ids
+            if evidence_id not in brief.forbidden_evidence_ids
+            and (entry := artifacts.evidence.get(evidence_id)) is not None
+            and entry.source and entry.source != brief.next_step_url
+        }
+        source_pages = [doc for doc in corpus.documents if doc.source in evidence_sources]
+        for index, document in enumerate(source_pages[:2]):
+            excerpts[f"proposition:context:{index}"] = document.render(SOURCE_OPENING_CHARS)
     seen: set[tuple[str, int]] = set()
     for label, query, limit in queries:
         for index, hit in enumerate(corpus.search(query, limit=limit)):
@@ -249,9 +264,9 @@ def destination_excerpts(brief: EmailBrief, artifacts: KnowledgeArtifacts, corpu
     if not destination.startswith(("https://", "http://")):
         return {}
     sources: dict[str, str] = {}
-    page = next((chunk for chunk in corpus.chunks if chunk.source == destination), None)
+    page = next((doc for doc in corpus.documents if doc.source == destination), None)
     if page:
-        sources["cta:0"] = page.render()[:3000]
+        sources["cta:0"] = page.render(SOURCE_OPENING_CHARS)
     for document in corpus.documents:
         if not document.source.startswith(("https://", "http://")):
             continue
@@ -327,7 +342,7 @@ def _essential_proof_notes(decision: GroundingDecision, brief: EmailBrief) -> li
     notes = [
         GateIssue(gate="essential-proof", severity=GateSeverity.ADVISORY,
                   detail=f"Restore the supported substance of [{', '.join(proof.evidence_ids)}] to {proof.purpose}.")
-        for proof in value.essential_proofs if missing.intersection(proof.evidence_ids)
+        for proof in value.planned_proofs() if missing.intersection(proof.evidence_ids)
     ]
     if value.buyer_trigger and decision.buyer_trigger_missing:
         notes.append(GateIssue(
@@ -340,6 +355,10 @@ def _essential_proof_notes(decision: GroundingDecision, brief: EmailBrief) -> li
 def review_key(email: Email, brief: EmailBrief, artifacts: KnowledgeArtifacts) -> str:
     # Editorial history is not a source of facts. Source/permission changes are.
     brief_data = brief.model_dump(mode="json")
+    if brief.acquisition_argument is None:
+        brief_data.pop("acquisition_argument")
+    if not brief.purchase_condition_evidence_ids:
+        brief_data.pop("purchase_condition_evidence_ids")
     if not brief.user_request:
         brief_data.pop("user_request")
     if not brief.own_offer_acquisition:
@@ -352,11 +371,33 @@ def review_key(email: Email, brief: EmailBrief, artifacts: KnowledgeArtifacts) -
     for proposition in [brief_data, *brief_data["alternative_arguments"]]:
         if not proposition["destination_rejected"]:
             proposition.pop("destination_rejected")
+        if not proposition["reply_rationale"]:
+            proposition.pop("reply_rationale")
+        elif not proposition["reply_rationale"]["candidates"]:
+            proposition["reply_rationale"].pop("candidates")
+        else:
+            for candidate in proposition["reply_rationale"]["candidates"]:
+                if candidate["intent"] is None:
+                    candidate.pop("intent")
+        for name in ("buying_decision", "primary_differentiator", "presentation"):
+            if proposition["value_case"][name] is None:
+                proposition["value_case"].pop(name)
+        if not proposition["value_case"]["commercial_consequence"]:
+            proposition["value_case"].pop("commercial_consequence")
+        if not proposition["value_case"]["decision_example"]:
+            proposition["value_case"].pop("decision_example")
+        else:
+            example = proposition["value_case"]["decision_example"]
+            for name in ("before", "after", "buyer_consequence"):
+                if not example[name]:
+                    example.pop(name)
         if not proposition["value_case"]["essential_proofs"]:
             proposition["value_case"].pop("essential_proofs")
         if not proposition["value_case"]["buyer_trigger"]:
             proposition["value_case"].pop("buyer_trigger")
             proposition["value_case"].pop("buyer_trigger_id")
+        if not proposition["value_case"]["switch_context"]:
+            proposition["value_case"].pop("switch_context")
     return _hash({"version": REVIEW_VERSION, "email": email.model_dump(mode="json"),
                   "brief": brief_data,
                   "knowledge": {"business": artifacts.business.model_dump(mode="json"),
@@ -406,6 +447,14 @@ class ClaimReviewer:
         guided = brief.affiliate_purchase or brief.own_offer_acquisition
         destination = absolute_destination(brief.next_step_url, "") if guided else ""
         text = render_review(email, cta_url=destination) if pasted_text is None else pasted_text
+        signature = strip_markup(email.sign_off).strip()
+        declared_signature = bool(guided and signature and (
+            email.sign_off == brief.declared_sender or brief.declared_sender.startswith(f"{email.sign_off}, ")
+        ))
+        reply_signature = (
+            signature if declared_signature and brief.own_offer_acquisition
+            and brief.destination_kind == "reply" and not brief.next_step_url else ""
+        )
         # Planning suggestions are neither user instructions nor source facts.
         # Keep the selected proposition, exclusions and steering visible, and
         # let the reviewer establish the actual qualifications from citations.
@@ -417,12 +466,10 @@ class ClaimReviewer:
         def validate_references(decision: GroundingDecision) -> None:
             errors = []
             for index, claim in enumerate(decision.claims):
-                signature = (guided and email.sign_off and claim.text.strip() == strip_markup(email.sign_off).strip()
-                             and (email.sign_off == brief.declared_sender
-                                  or brief.declared_sender.startswith(f"{email.sign_off}, ")))
                 if claim.text not in text:
                     errors.append(f"claims[{index}].text must quote a literal passage of this email")
-                if claim.status == "supported" and not claim.citations and not signature:
+                if (claim.status == "supported" and not claim.citations
+                        and not (declared_signature and claim.text.strip() == signature)):
                     errors.append(f"claims[{index}] needs a literal source citation")
                 for citation in claim.citations:
                     if not _citation_matches(citation, sources):
@@ -439,6 +486,12 @@ class ClaimReviewer:
                 role=ROLE_ID, tier=ModelTier.BALANCED, template="claim_reviewer", tools=[],
                 variables={"email": text, "brief": review_brief.render(for_writer=True),
                            "user_request": brief.user_request,
+                           "selected_acquisition_argument": (
+                               brief.acquisition_argument.argument if brief.acquisition_argument else ""
+                           ),
+                           "purchase_condition_evidence_ids": [
+                               ref for ref in brief.purchase_condition_evidence_ids if ref in sources
+                           ],
                            "facts": json.dumps(facts, ensure_ascii=False),
                            "sources": json.dumps(sources, ensure_ascii=False),
                            "offer": artifacts.offer.model_dump_json(),
@@ -447,6 +500,7 @@ class ClaimReviewer:
                            "affiliate_purchase": brief.affiliate_purchase,
                            "guided_acquisition": guided,
                            "declared_sender": brief.declared_sender,
+                           "reply_signature": reply_signature,
                            "merchant_offer_url": brief.merchant_offer_url,
                            "repair_context": repair.render() if repair else ""},
                 task=(
@@ -465,11 +519,8 @@ class ClaimReviewer:
         issues: list[GateIssue] = []
         display_claims: list[ClaimAssessment] = []
         for claim in decision.claims:
-            if ((brief.affiliate_purchase or brief.own_offer_acquisition) and email.sign_off
-                    and (email.sign_off == brief.declared_sender
-                         or brief.declared_sender.startswith(f"{email.sign_off}, "))
-                    and claim.status == "supported" and not claim.citations
-                    and claim.text.strip() == strip_markup(email.sign_off).strip()):
+            if (declared_signature and claim.text.strip() == signature
+                    and claim.status == "supported" and not claim.citations):
                 continue
             anchored = claim.text in text
             if not anchored:

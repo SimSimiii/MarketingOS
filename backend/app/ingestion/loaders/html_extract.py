@@ -46,7 +46,7 @@ _PRIORITY_HINTS: tuple[tuple[int, tuple[str, ...]], ...] = (
     (70, ("about", "company", "why", "manifesto")),
     (60, ("docs", "documentation", "quickstart", "getting-started", "guide")),
     (50, ("security", "compliance", "trust", "soc2")),
-    (40, ("faq", "help", "support")),
+    (40, ("help", "support")),
     (30, ("blog", "changelog", "news", "release")),
     (20, ("integrations", "connect", "api")),
 )
@@ -217,10 +217,22 @@ def is_entry_product_page(url: str) -> bool:
                 and words & {"kit", "set", "pack", "bundle"})
 
 
+def is_service_conditions_page(url: str) -> bool:
+    """Recognize published FAQ and service-policy links before fetching them."""
+    path = urlparse(url).path.lower()
+    return bool(re.search(
+        r"(?:^|[/_-])(?:faqs?|frequently[-_]asked[-_]questions)(?=[/_.-]|$)"
+        r"|/(?:shipping(?:-policy|-and-returns)?|delivery(?:-policy|-areas)?|service-areas?|service-eligibility)"
+        r"(?=/|\.(?:html?|md)(?:/|$)|$)", path,
+    ))
+
+
 def priority_of(url: str) -> int:
     """How badly a marketing system wants this page. Ties break on shallowness -
     /pricing beats /pricing/enterprise/eu when the budget only allows one."""
     path = urlparse(url).path.lower()
+    if is_service_conditions_page(url):
+        return 110
     for score, hints in _PRIORITY_HINTS:
         if score == 100:
             matched = bool(re.search(r"/(?:pricing|plans?|prices?)(?:/|$)", path))

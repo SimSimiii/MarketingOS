@@ -513,12 +513,14 @@ class AudienceSegment(BaseModel):
             situation = 2
             useful_signals = [signal for signal in self.signals if len(signal.strip()) >= 8]
         failures: list[str] = []
-        topic_research = allow_topic_research and all(
-            value.strip() for value in (self.organization, self.workflow, self.need)
-        ) and bool(specific_venues)
+        described = all(value.strip() for value in (self.organization, self.workflow, self.need))
+        manual_topic = self.added_by == "user" and all(
+            len(_significant_words(value)) >= 2 for value in (self.workflow, self.need)
+        )
+        topic_research = allow_topic_research and described and (bool(specific_venues) or manual_topic)
         if not useful_signals and not topic_research:
             failures.append("No useful observable signal identifies this audience.")
-        if not specific_venues:
+        if not specific_venues and not topic_research:
             failures.append(
                 "No specific venue or source says where this audience can be found."
             )
@@ -546,15 +548,15 @@ class AudienceSegment(BaseModel):
                 f"{'s' if len(specific_venues) != 1 else ''}."
             )
         ]
-        if topic_research and not useful_signals:
-            reasons.append("The stated workflow can be researched in the named public venues; prospect identification is unverified.")
+        if topic_research and (not useful_signals or not specific_venues):
+            reasons.append("The stated situation can guide public-source research for an email. Prospect identification needs its own checks.")
         if len(useful_signals) >= 2:
             score += 1
-        else:
+        elif useful_signals:
             reasons.append("Only one useful observable signal is available.")
         if len(specific_venues) >= 2:
             score += 1
-        else:
+        elif specific_venues:
             reasons.append("Only one specific research venue is available.")
         if situation == 2:
             score += 1
@@ -676,6 +678,8 @@ class DemandMap(BaseModel):
     validation_note: str = "Legacy map: refresh to verify sources and product compatibility."
     source_cache: list[dict] = Field(default_factory=list)
     product_fingerprint: str = ""
+    # Record attempts per audience, including those that found no current proof.
+    product_fit_reassessments: dict[str, str] = Field(default_factory=dict)
     #: What the cartographer searched. Reported for the same reason the rival
     #: scout reports it: a thin map is either a thin market or a thin search,
     #: and only the queries tell the user which one they are looking at.
@@ -727,6 +731,9 @@ class DemandMap(BaseModel):
                 len(self.segments),
             )
         return segment.admission(self.segments[:index], allow_topic_research=allow_topic_research)
+
+    def research_admission_for(self, segment: AudienceSegment) -> AudienceAdmission:
+        return self.admission_for(segment, allow_topic_research=segment.added_by == "user")
 
     @property
     def researchability_ranked(self) -> list["AudienceSegment"]:

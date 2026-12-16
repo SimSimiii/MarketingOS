@@ -16,6 +16,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.market.audience_research import EvidenceReference, ReportedMethod
+from app.marketing.acquisition import AcquisitionChoice
 from app.marketing.contract import DeliverableContract
 from app.marketing.intent import CampaignIntent
 
@@ -31,6 +33,79 @@ class BuyerTrigger(BaseModel):
     qualification: str = ""
 
 
+class BuyerSwitchContext(BaseModel):
+    current_method: ReportedMethod
+    reported_friction: str
+    friction_evidence: EvidenceReference
+
+
+class DecisionExample(BaseModel):
+    """Illustrative buyer situation with a product operation grounded in evidence."""
+
+    situation: str = Field(min_length=1)
+    current_task: str = Field(min_length=1)
+    decision_at_stake: str = Field(min_length=1)
+    product_operation: str = Field(min_length=1)
+    observable_result: str = Field(min_length=1)
+    evidence_ids: list[str] = Field(min_length=1)
+    before: str = ""
+    after: str = ""
+    buyer_consequence: str = ""
+
+
+class BuyingDecision(BaseModel):
+    """A conditional interpretation of the offer for this audience."""
+
+    current_alternative: str = Field(min_length=1)
+    tradeoff: str = Field(min_length=1)
+    reason_to_choose: str = Field(min_length=1)
+
+
+PresentationForm = Literal["risk", "missed_benefit", "before_after", "documented_example", "direct_explanation"]
+
+
+class ArgumentPresentation(BaseModel):
+    form: PresentationForm
+    opening: str = Field(min_length=1)
+    buyer_gain: str = Field(min_length=1)
+    evidence_ids: list[str] = Field(min_length=1)
+    next_step: str = Field(min_length=1)
+
+
+class PresentationComparison(BaseModel):
+    candidates: list[ArgumentPresentation] = Field(min_length=1, max_length=3)
+    selected_form: PresentationForm
+    selection_reason: str = Field(min_length=1)
+
+    @property
+    def selected(self) -> ArgumentPresentation | None:
+        matches = [item for item in self.candidates if item.form == self.selected_form]
+        return matches[0] if len(matches) == 1 else None
+
+    def for_evidence(self, allowed: set[str]) -> "PresentationComparison | None":
+        if self.selected is None or not set(self.selected.evidence_ids) <= allowed:
+            return None
+        return self.model_copy(update={
+            "candidates": [item for item in self.candidates if set(item.evidence_ids) <= allowed],
+        })
+
+
+class ReplyQuestion(BaseModel):
+    question: str = Field(min_length=1, max_length=240)
+    reader_interest: str = Field(min_length=1, max_length=240)
+    effort: str = Field(min_length=1, max_length=160)
+    decision_advanced: str = Field(min_length=1, max_length=240)
+    intent: Literal["diagnostic", "choice", "interest"] | None = None
+
+
+class ReplyRationale(BaseModel):
+    """The reader's own reason to answer and the effort the reply takes."""
+
+    reason_to_answer: str = Field(min_length=1)
+    effort: str = Field(min_length=1)
+    candidates: list[ReplyQuestion] = Field(default_factory=list, max_length=3)
+
+
 class ValueCase(BaseModel):
     """Proposed reader value, not new factual authority.
 
@@ -39,6 +114,7 @@ class ValueCase(BaseModel):
     """
 
     reader_benefit: str = ""
+    commercial_consequence: str = ""
     buyer_situation: str = ""
     mechanism: str = ""
     evidence_ids: list[str] = Field(default_factory=list)
@@ -46,33 +122,84 @@ class ValueCase(BaseModel):
     essential_proofs: list[EssentialProof] = Field(default_factory=list)
     buyer_trigger_id: str = ""
     buyer_trigger: BuyerTrigger | None = None
+    switch_context: BuyerSwitchContext | None = None
+    decision_example: DecisionExample | None = None
+    buying_decision: BuyingDecision | None = None
+    primary_differentiator: EssentialProof | None = None
+    presentation: PresentationComparison | None = None
+
+    def planned_proofs(self) -> list[EssentialProof]:
+        proof = self.primary_differentiator
+        return [
+            *([proof] if proof else []),
+            *(item for item in self.essential_proofs
+              if proof is None or set(item.evidence_ids) != set(proof.evidence_ids)),
+        ]
 
     def for_evidence(self, allowed: set[str]) -> "ValueCase":
         # All dependencies are necessary: never keep a benefit with just the
         # surviving half of its support after normalization or user exclusions.
-        if not self.reader_benefit.strip() or not self.evidence_ids or not set(self.evidence_ids) <= allowed:
+        if (not self.reader_benefit.strip() and self.switch_context is None
+                or not self.evidence_ids or not set(self.evidence_ids) <= allowed):
             return ValueCase()
-        return self.model_copy(update={"essential_proofs": [
-            proof for proof in self.essential_proofs if set(proof.evidence_ids) <= allowed
-        ]})
+        example = self.decision_example
+        differentiator = self.primary_differentiator
+        return self.model_copy(update={
+            "essential_proofs": [proof for proof in self.essential_proofs if set(proof.evidence_ids) <= allowed],
+            "decision_example": example if example and set(example.evidence_ids) <= allowed else None,
+            "primary_differentiator": (
+                differentiator if differentiator and set(differentiator.evidence_ids) <= allowed else None
+            ),
+            "presentation": self.presentation.for_evidence(allowed) if self.presentation else None,
+        })
 
     def render(self, allowed: set[str]) -> str:
         value = self.for_evidence(allowed)
-        if not value.reader_benefit:
+        if not value.reader_benefit and value.switch_context is None:
             return ""
+        decision = value.buying_decision
+        presentation = value.presentation.selected if value.presentation else None
         return (
-            "Reader value to explain (proposed interpretation; verify against quoted evidence): "
-            + value.reader_benefit
+            ("Reader value to explain (proposed interpretation; verify against quoted evidence): "
+             + value.reader_benefit if value.reader_benefit else "")
             + (f"\nPossible buying situation (illustration, never a fact about the recipient): "
                f"{value.buyer_situation}" if value.buyer_situation else "")
+            + (f"\nCommercial consequence for the buyer: {value.commercial_consequence}"
+               if value.commercial_consequence else "")
+            + (f"\nBuying decision (frame conditionally unless established by sources): "
+               f"If the reader currently relies on {decision.current_alternative}, "
+               f"the tradeoff is {decision.tradeoff}. "
+               f"The supported reason to choose the offer is {decision.reason_to_choose}."
+               if decision else "")
+            + (f"\nSelected presentation: {presentation.opening}\n"
+               f"Buyer gain to make visible: {presentation.buyer_gain}\n"
+               f"Presentation evidence: {', '.join(presentation.evidence_ids)}\n"
+               "Use this presentation of the same argument. The brief's CTA governs the next step.\n"
+               if presentation else "")
             + (f"\nReason to act in this audience: {value.buyer_trigger.text}"
                f"\nAudience sources: {value.buyer_trigger.source_quotes}"
                f"\nAudience source qualification: {value.buyer_trigger.qualification or 'none recorded'}"
                "\nKeep the recognizable reason to act legible. Use conditional framing for the reader."
                if value.buyer_trigger else "")
+            + (f"\nReported method and friction: {value.switch_context.model_dump_json()}"
+               "\nThese are audience observations. If useful, frame that situation conditionally and explain "
+               "which supported operation addresses the friction. Only promise to preserve an advantage "
+               "when the assigned product evidence establishes it. "
+               "Avoid attributing the method to this recipient, claiming a tool lacks a feature, naming a competitor, "
+               "or implying the buyer must replace the rest of their workflow."
+               if value.switch_context else "")
             + "\nSupporting evidence: " + ", ".join(value.evidence_ids)
-            + "".join(f"\nEssential proof [{', '.join(proof.evidence_ids)}] - {proof.purpose}"
-                      for proof in value.essential_proofs)
+            + (f"\nIllustrative buyer decision: {value.decision_example.model_dump_json(exclude_defaults=True)}\n"
+               "Keep the same concrete detail in the situation, supported operation and result. "
+               "If the example has before and after details, make the difference visible in the email. "
+               "Frame the situation as hypothetical and show what the reader could decide or do. "
+               "The illustration is not itself proof or a customer result."
+               if value.decision_example else "")
+            + "".join(
+                f"\n{'Primary differentiator' if proof is value.primary_differentiator else 'Essential proof'} "
+                f"[{', '.join(proof.evidence_ids)}] - {proof.purpose}"
+                for proof in value.planned_proofs()
+            )
             + "\nConcrete operation that makes this useful: " + (value.mechanism or "check assigned quotations")
             + "\nConditions to check for the specific promise made in the draft: "
             + ("; ".join(value.decision_conditions) or "none identified; still check source conditions")
@@ -99,6 +226,7 @@ class PropositionLinks(BaseModel):
         ),
     )
     value_case: ValueCase = Field(default_factory=ValueCase)
+    reply_rationale: ReplyRationale | None = None
     claim_conditions: list[str] = Field(default_factory=list)
 
     def render_conditions(self) -> str:
@@ -111,6 +239,18 @@ class PropositionLinks(BaseModel):
             "These planning notes do not require mentioning optional terms. Details about a price, "
             "quota or optional step apply only if the draft relies on that specific term. "
             "The user's explicit requirements and exclusions still apply.\n"
+        )
+
+    def render_reply_rationale(self, question: str) -> str:
+        if self.destination_kind != "reply" or not self.reply_rationale:
+            return ""
+        selected = next((item for item in self.reply_rationale.candidates
+                         if item.question == question), None)
+        return (
+            f"Reader's own reason to answer: {self.reply_rationale.reason_to_answer}\n"
+            f"Effort to reply: {self.reply_rationale.effort}\n"
+            + (f"Decision this particular question advances: {selected.decision_advanced}\n" if selected else "")
+            + "Keep this connected to the buyer decision. A reply is not a promise of follow-up.\n"
         )
 
 
@@ -149,6 +289,7 @@ class ArgumentOption(PropositionLinks):
         return (
             self.value_case.render(set(self.evidence_ids))
             + self.render_conditions()
+            + self.render_reply_rationale(self.call_to_action)
             + f"Idea: {self.single_idea}\n"
             f"Need: {self.felt_need or 'not established'}\n"
             f"Current approach: {self.status_quo or 'not established'}\n"
@@ -211,6 +352,8 @@ class EmailBrief(PropositionLinks):
 
     position: int = 1
     user_request: str = ""
+    acquisition_argument: AcquisitionChoice | None = None
+    purchase_condition_evidence_ids: list[str] = Field(default_factory=list)
     affiliate_purchase: bool = False
     own_offer_acquisition: bool = False
     declared_sender: str = ""
@@ -356,6 +499,7 @@ class EmailBrief(PropositionLinks):
             update={
                 **argument.model_dump(include=set(PropositionLinks.model_fields)),
                 "value_case": argument.value_case.model_copy(deep=True),
+                "reply_rationale": argument.reply_rationale.model_copy(deep=True) if argument.reply_rationale else None,
                 "claim_conditions": list(dict.fromkeys([
                     *self.claim_conditions, *argument.claim_conditions,
                 ])),
@@ -455,6 +599,7 @@ class EmailBrief(PropositionLinks):
             )
             + self.value_case.render(set(self.evidence_ids) - set(self.forbidden_evidence_ids))
             + self.render_conditions()
+            + self.render_reply_rationale(self.call_to_action)
             + f"Proposition references: problems={', '.join(self.problem_ids) or 'none required'}; offer={self.offer_id or 'unspecified'}; action={self.action_id or 'unspecified'}\n"
             f"Why this proposition: {self.selection_reason or 'not supplied'}\n"
             f"Destination: {self.next_step_url or 'not fixed'}\n"
@@ -462,6 +607,10 @@ class EmailBrief(PropositionLinks):
             f"Position: {self.position}\n"
             f"Its job: {self.job}\n"
             f"The one idea it owns: {self.single_idea}\n"
+            + ("This acquisition argument was explicitly selected before writing. Keep it as the central reason to act. "
+               "If its outcome depends on complementary operations, show how those operations work together for the buyer "
+               "and preserve their source conditions. Include only operations needed for that outcome.\n"
+               if self.acquisition_argument else "") +
             f"Argument material (use the order that serves its job):\n{self.render_argument()}\n"
             f"What has to change in their head: {self.belief_shift or 'not specified'}\n"
             f"Evidence it spends: {', '.join(self.evidence_ids) or 'none assigned'}\n"

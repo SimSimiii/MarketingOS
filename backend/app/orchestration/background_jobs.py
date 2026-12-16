@@ -23,6 +23,7 @@ MARKET_ACTIONS = {
     "launch_scan": "scan", "launch_proof_hunt": "proof", "launch_audience_map": "audience",
     "launch_prospect_search": "prospects", "launch_audience_research": "audience_research",
     "launch_relevance_dossier": "relevance_dossier",
+    "launch_audience_draft": "audience_draft",
 }
 
 
@@ -166,7 +167,7 @@ def persist(engine, job_id, status, *, finished=False, refund_empty=True):
             if finished:
                 job.active = False
                 job.completed_at = datetime.now(UTC)
-                if job.category == "draft_review":
+                if job.category == "draft_review" or job.action == "launch_audience_draft":
                     job.payload = {}
                 if refund_empty and job.model_calls == 0:
                     refund(db, job)
@@ -202,7 +203,7 @@ def fail(engine, job_id, message="The job was interrupted. Saved results remain 
                 db.add(run)
         if job.category == "market":
             job.status["error"] = message
-        if job.category == "draft_review":
+        if job.category == "draft_review" or job.action == "launch_audience_draft":
             job.payload = {}
         job.active = False
         job.completed_at = datetime.now(UTC)

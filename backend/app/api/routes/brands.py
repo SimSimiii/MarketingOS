@@ -10,12 +10,13 @@ from sqlmodel import Session, col, select
 from app.api.deps import AIProviderDep, PrincipalDep, SessionDep
 from app.auth.principal import Principal
 from app.core.public_http import fetch_page, public_client
-from app.ingestion.exceptions import LoaderError
+from app.ingestion.exceptions import IngestionError, LoaderError
 from app.ingestion.loaders.site_identity import read_identity
 from app.knowledge.store import ArtifactScope, ArtifactStore
 from app.marketing.steering import acquisition_angles
 from app.models.background_job import BackgroundJob
 from app.models.brand import Brand
+from app.models.brand_campaign_preferences import BrandCampaignPreferences
 from app.models.campaign import Campaign
 from app.models.knowledge_artifacts import KnowledgeArtifactSet
 from app.models.knowledge_document import KnowledgeDocument
@@ -28,11 +29,13 @@ from app.schemas.brand import (
     BrandOverviewRead,
     BrandRead,
     BrandStyleUpdate,
+    CampaignPreferences,
     DraftReviewJobRead,
     DraftReviewRequest,
     KnowledgeArtifactsRead,
     ProductOfferCreate,
     ProductOfferRead,
+    ProductSourceReview,
 )
 from app.services import draft_review
 from app.services.knowledge_compilation import (
@@ -41,6 +44,8 @@ from app.services.knowledge_compilation import (
     start_compilation,
 )
 from app.services.knowledge_compilation import job_for as compilation_job_for
+from app.services.knowledge_service import KnowledgeService
+from app.services.product_source_review import product_source_review
 
 router = APIRouter(prefix="/brands", tags=["brands"])
 
@@ -228,6 +233,64 @@ def _product_parent(session: Session, principal: Principal, brand_id: UUID) -> B
     return brand
 
 
+def _preferences_brand(session: Session, principal: Principal, brand_id: UUID) -> UUID:
+    if BrandRepository(session, principal).get(brand_id) is None:
+        raise HTTPException(404, "Brand not found")
+    product = session.get(ProductOffer, brand_id)
+    return product.parent_brand_id if product else brand_id
+
+
+@router.get("/{brand_id}/campaign-preferences", response_model=CampaignPreferences)
+def get_campaign_preferences(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -> CampaignPreferences:
+    owner = _preferences_brand(session, principal, brand_id)
+    row = session.get(BrandCampaignPreferences, owner)
+    return CampaignPreferences.model_validate(row) if row else CampaignPreferences()
+
+
+@router.put("/{brand_id}/campaign-preferences", response_model=CampaignPreferences)
+def set_campaign_preferences(
+    brand_id: UUID, data: CampaignPreferences, session: SessionDep, principal: PrincipalDep,
+) -> CampaignPreferences:
+    owner = _preferences_brand(session, principal, brand_id)
+    row = session.get(BrandCampaignPreferences, owner)
+    if row is None:
+        row = BrandCampaignPreferences(brand_id=owner, **data.model_dump())
+    else:
+        row.sqlmodel_update(data.model_dump())
+    session.add(row)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        row = session.get(BrandCampaignPreferences, owner)
+        if row is None:
+            raise
+        row.sqlmodel_update(data.model_dump())
+        session.commit()
+    return data
+
+
+def _visible_product(session: Session, principal: Principal, brand_id: UUID) -> ProductOffer:
+    if BrandRepository(session, principal).get(brand_id) is not None and (product := session.get(ProductOffer, brand_id)):
+        return product
+    raise HTTPException(404, "Product not found")
+
+
+@router.get("/{brand_id}/product-source-review", response_model=ProductSourceReview)
+def read_product_source_review(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -> ProductSourceReview:
+    return product_source_review(session, _visible_product(session, principal, brand_id))
+
+
+@router.post("/{brand_id}/product-source-review", response_model=ProductSourceReview)
+async def refresh_product_source(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -> ProductSourceReview:
+    product = _visible_product(session, principal, brand_id)
+    try:
+        await KnowledgeService(session).ingest_source(product.url, brand_id=brand_id, crawl=False)
+    except IngestionError as exc:
+        raise HTTPException(422, "Could not read the public product page. The last capture is still saved.") from exc
+    return product_source_review(session, product)
+
+
 @router.get("/{brand_id}/products", response_model=list[ProductOfferRead])
 def list_products(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -> list[ProductOfferRead]:
     _product_parent(session, principal, brand_id)
@@ -363,6 +426,8 @@ def delete_brand(brand_id: UUID, session: SessionDep, principal: PrincipalDep) -
     session.execute(delete(BackgroundJob).where(BackgroundJob.brand_id == brand_id, ~BackgroundJob.active))
     for table in SQLModel.metadata.tables.values():
         for foreign_key in table.foreign_keys:
+            if table is BrandCampaignPreferences.__table__:
+                continue  # These defaults are removed by their FK cascade.
             if table is ProductOffer.__table__ and foreign_key.parent.name == "id":
                 continue  # The scope's metadata is removed by its FK cascade.
             if foreign_key.target_fullname == "brand.id" and session.execute(select(foreign_key.parent).where(

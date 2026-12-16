@@ -182,13 +182,13 @@ async def test_the_panel_reads_the_same_draft_concurrently(
 # ------------------------------------------------------------------ routing
 
 
-def test_the_strongest_preset_uses_the_validated_sellable_model_for_every_role():
+def test_the_strongest_preset_uses_current_sol_for_every_role():
     from app.ai.model_router import ModelRouter
 
     router = ModelRouter(PRESETS["maximum"].model_overrides)
 
-    assert router.resolve("blind_reader", ModelTier.BALANCED) == "gpt-5.6-sol"
-    assert router.resolve("email_writer", ModelTier.DEEP) == "gpt-5.6-sol"
+    assert router.resolve("blind_reader", ModelTier.BALANCED) == "gpt-6.2-sol"
+    assert router.resolve("email_writer", ModelTier.DEEP) == "gpt-6.2-sol"
 
 
 def test_the_strongest_preset_wildcard_covers_new_campaign_roles():
@@ -200,4 +200,4 @@ def test_the_strongest_preset_wildcard_covers_new_campaign_roles():
 
     router = ModelRouter(PRESETS["maximum"].model_overrides)
     for role in (STRATEGIST, WRITER, CRITIC, SEQUENCE):
-        assert router.resolve(role, ModelTier.DEEP) == "gpt-5.6-sol", role
+        assert router.resolve(role, ModelTier.DEEP) == "gpt-6.2-sol", role

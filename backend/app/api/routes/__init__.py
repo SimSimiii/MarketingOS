@@ -4,6 +4,7 @@ from app.api.routes import (
     auth,
     brands,
     campaigns,
+    client_reviews,
     credits,
     email_analysis,
     executions,
@@ -22,6 +23,7 @@ api_router.include_router(health.router)
 api_router.include_router(auth.router)
 api_router.include_router(brands.router)
 api_router.include_router(campaigns.router)
+api_router.include_router(client_reviews.router)
 api_router.include_router(credits.router)
 api_router.include_router(email_analysis.router)
 api_router.include_router(executions.router)

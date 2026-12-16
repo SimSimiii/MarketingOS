@@ -17,7 +17,7 @@ import { Notice } from "@/components/notice";
 import { PageHeader } from "@/components/page-header";
 import { RunTimeline } from "@/components/run-timeline";
 import { ScoreRing } from "@/components/score-ring";
-import { useRunLauncher } from "@/components/run-launcher";
+import { ResumeGenerationButton, useRunLauncher } from "@/components/run-launcher";
 import { StatusBadge } from "@/components/status-badge";
 import { ReaderVerdictCard } from "@/components/reader-verdict-card";
 import type { ReaderVerdict } from "@/components/reader-verdict-card";
@@ -32,7 +32,7 @@ import { ROLE_CATALOG } from "@/lib/specialists";
 import { cn } from "@/lib/utils";
 import type { Campaign, ExecutionStatus, GeneratedAsset } from "@/lib/types";
 import { refreshPage } from "@/lib/page-data";
-import { activityLabel, executionReview, problemText } from "@/lib/product-progress";
+import { activityLabel, emailDelivery, executionReview, isEditorial, problemText } from "@/lib/product-progress";
 
 const TERMINAL: ExecutionStatus[] = ["completed", "failed", "cancelled"];
 
@@ -83,6 +83,7 @@ interface StoredReport {
      * the only output in the system that says what to write instead, rather
      * than passing verdict on what was written. */
     reader_verdicts?: ReaderVerdict[];
+    buyer_review?: { route: "keep" | "copy" | "brief"; finding: string } | null;
     /** Interchangeable openings and category boilerplate the free
      * differentiation check found in the shipped copy. */
     sameness?: string[];
@@ -130,6 +131,8 @@ export function ExecutionLiveView({
   initialAssets,
   initialResult,
   initialErrorMessage,
+  initialQuotaMessage,
+  initialQuotaRole,
   startedAt,
   completedAt,
 }: {
@@ -143,6 +146,8 @@ export function ExecutionLiveView({
   initialAssets: GeneratedAsset[];
   initialResult: Record<string, unknown> | null;
   initialErrorMessage: string | null;
+  initialQuotaMessage: string | null;
+  initialQuotaRole: string | null;
   startedAt: string | null;
   completedAt: string | null;
 }) {
@@ -167,6 +172,10 @@ export function ExecutionLiveView({
   const isLive = !TERMINAL.includes(status);
   const currentFinal = finalSnapshot?.id === executionId ? finalSnapshot : null;
   const currentResult = currentFinal?.result ?? initialResult;
+  const quotaMessage = isLive ? null : currentFinal?.quota_resume_message ?? initialQuotaMessage;
+  const quotaRole = currentFinal?.quota_resume_role ?? initialQuotaRole;
+  const waitingForExport = Boolean(quotaMessage) && assets.length === 0;
+  const savedDraft = waitingForExport && quotaRole === "claim_reviewer";
   const review = executionReview(status, currentResult, errorMessage);
   const needsReview = review.needsReview;
   const report = reportFromResult(currentResult);
@@ -177,6 +186,8 @@ export function ExecutionLiveView({
   const originalFindings = (report?.emails ?? [])
     .filter((line) => !editedPositions.has(line.position))
     .flatMap((line) => (line.unresolved ?? []).map((issue) => ({ position: line.position, issue })));
+  const corrections = originalFindings.filter(({ issue }) => !isEditorial(issue));
+  const suggestions = originalFindings.filter(({ issue }) => isEditorial(issue));
 
   // Deliverables land mid-run: refetch whenever another email is accepted, and
   // once more when the run ends so the final rows are authoritative.
@@ -241,6 +252,7 @@ export function ExecutionLiveView({
           <p className="mt-0.5 text-sm text-muted-foreground">
             {isLive
               ? "Reviewed drafts appear here. Check their feedback before using them."
+              : waitingForExport ? "The email will appear here after generation resumes and its checks finish."
               : "Review the drafts, facts and links before copying them into your email tool."}
           </p>
         </div>
@@ -275,23 +287,34 @@ export function ExecutionLiveView({
             {isLive ? <span className="live-dot" aria-hidden="true" /> : <Mail className="size-5" aria-hidden="true" />}
           </span>
           <p className="text-sm text-muted-foreground">
-            {isLive
-              ? "No drafts yet - each email appears after its review."
+            {savedDraft
+              ? "Your draft is saved. Resume generation to finish checking its claims before export."
+              : waitingForExport ? "Completed work is saved. Resume generation to continue."
+              : isLive ? "Each email appears here after its review."
               : "Nothing was produced in this run."}
           </p>
         </div>
       ) : (
-        assets.map((asset) => (
-          <AssetCard
-            key={asset.id}
-            asset={asset}
-            recipientPreview={!isLive && campaign?.intent?.objective === "acquisition" && !campaign.channel}
-            // Only once the run is over: an edit made while the sequence pass
-            // may still rework this email would be overwritten by it.
-            executionId={isLive ? undefined : executionId}
-            onAssetChange={replaceAsset}
-          />
-        ))
+        assets.map((asset) => {
+          const line = report?.emails.find((email) => email.position === asset.position);
+          const missingLink = asset.asset_metadata?.affiliate_link_missing === true
+            || asset.asset_metadata?.acquisition_link_missing === true;
+          const deliveryStatus = missingLink ? "correction_required"
+            : line && !isLive && asset.asset_metadata?.edited !== true
+              ? emailDelivery(line, report?.reads_expected)
+              : undefined;
+          return (
+            <AssetCard
+              key={asset.id}
+              asset={asset}
+              recipientPreview={!isLive && campaign?.intent?.objective === "acquisition" && !campaign.channel}
+              // Only once the run is over: the sequence pass could overwrite an earlier edit.
+              executionId={isLive ? undefined : executionId}
+              onAssetChange={replaceAsset}
+              deliveryStatus={deliveryStatus}
+            />
+          );
+        })
       )}
     </section>
   );
@@ -341,8 +364,8 @@ export function ExecutionLiveView({
               Needs your answers
             </span>
           ) : (
-            <StatusBadge status={status} warning={needsReview}
-              label={review.label} />
+            <StatusBadge status={status} warning={needsReview || Boolean(quotaMessage)}
+              label={quotaMessage ? "Paused by quota" : review.label} />
           )}
           <span className="tabular-nums" title="Wall-clock time">
             {isLive ? "Running for" : "Took"} {formatDuration(elapsedMs)}
@@ -386,7 +409,15 @@ export function ExecutionLiveView({
               />
             </>
           )}
-          {(status === "failed" || status === "cancelled") && (
+          {quotaMessage ? (
+            <>
+              <Button variant="ghost" size="sm" disabled={restart.busy} onClick={restart.run}>
+                {restart.busy ? "Starting…" : "Start over"}
+              </Button>
+              {restart.dialog}
+              <ResumeGenerationButton campaignId={campaignId} executionId={executionId} />
+            </>
+          ) : (status === "failed" || status === "cancelled") && (
             <>
               <Button variant="outline" size="sm" disabled={restart.busy} onClick={restart.run}>
                 {restart.busy ? "Restarting…" : "Restart"}
@@ -397,17 +428,34 @@ export function ExecutionLiveView({
         </>}
       />
 
-      {needsReview && <Notice tone="warning" title="Drafts need review">
+      {quotaMessage && <Notice tone="warning" title={waitingForExport ? "Generation paused by quota" : "Email ready · improvement paused"}>
+        <p>{quotaMessage}</p>
+        {quotaRole && <p>Interrupted while {activityLabel(quotaRole).toLowerCase()}.</p>}
+        <p>{waitingForExport
+          ? "Your sources and campaign setup are saved. Resume generation to continue with the work already completed."
+          : "You can export the approved email now. Resume generation to finish checking the improvement."}</p>
+      </Notice>}
+
+      {needsReview && !quotaMessage && <Notice tone="warning" title="Correction required">
         <ul className="list-inside list-disc">{review.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-        {originalFindings.length > 0 && (
+        {corrections.length > 0 && (
           <ul className="mt-2 list-inside list-disc">
-            {originalFindings.slice(0, 5).map(({ position, issue }) => (
+            {corrections.slice(0, 5).map(({ position, issue }) => (
               <li key={`${position}:${issue}`}>Email {position} — {issue}</li>
             ))}
           </ul>
         )}
         {hasEdits && <p className="mt-2">The run reviewed the original drafts. Open Adjust to see the checks for an edited version.</p>}
       </Notice>}
+      {status === "completed" && suggestions.length > 0 && (
+        <Notice title="Editorial suggestions">
+          <ul className="list-inside list-disc">
+            {suggestions.slice(0, 5).map(({ position, issue }) => (
+              <li key={`${position}:${issue}`}>Email {position} — {issue.replace(/^Editorial (note|review requested): /, "")}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
 
       {/* A run that stopped to ask is not a failure, and showing it as one -
           a red box with the questions crammed into an error string - is what
@@ -419,7 +467,7 @@ export function ExecutionLiveView({
           brandId={brandId}
         />
       ) : (
-        errorMessage && (
+        errorMessage && !quotaMessage && (
           <Notice tone="danger" title="This run stopped">
             {problemText(errorMessage)}
           </Notice>
@@ -476,7 +524,9 @@ export function ExecutionLiveView({
               />
             </div>
             <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
-              {hasEdits
+              {waitingForExport
+                ? "Delivery is paused until generation resumes."
+                : hasEdits
                 ? "An edited version is selected. Its source review is available on the email."
                 : report.reads_expected === false
                 ? report.delivered > 0 ? "The delivered copy passed its independent source review." : null
@@ -487,7 +537,7 @@ export function ExecutionLiveView({
           </div>
           {/* A channel no cold reader has ever read has no score, and a 0.0
               here would be read as one. */}
-          {report.reads_expected !== false && !hasEdits && (
+          {report.reads_expected !== false && !hasEdits && !waitingForExport && (
             <div className="flex items-center gap-4 sm:shrink-0 sm:border-l sm:border-white/[0.07] sm:pl-8">
               <ScoreRing value={averagePull(report)} label="Average cold-read score" />
               <div>
@@ -513,7 +563,7 @@ export function ExecutionLiveView({
         deliverables
       )}
 
-      {report && (
+      {report && !waitingForExport && (
         <Disclosure
           title="How the copy tested"
           summary={
@@ -537,6 +587,9 @@ export function ExecutionLiveView({
                   after {line.revisions} rewrite{line.revisions === 1 ? "" : "s"}
                   {line.clean ? "" : " (shipped with unresolved checks)"}
                   {line.relevant === false && <span className="text-amber-400"> · Unresolved audience mismatch</span>}
+                  {line.buyer_review?.route === "keep" && (
+                    <p className="mt-1">Simulated buyer review. {line.buyer_review.finding}</p>
+                  )}
                 </li>
               ))}
             </ul>

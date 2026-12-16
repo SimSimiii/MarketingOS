@@ -3,6 +3,29 @@ which already-verified product facts matter to one already-researched audience,
 given an already-persisted positioning map.
 
 The dossier selects and licenses. It does not generate.
+When several grounded buyer problems have documented product fit, use their
+`importance_signals` to decide which evidence should lead. Prefer a reported
+consequence or active search for a solution over a complaint alone. Consider
+recurring work and deadlines when they change the buyer's decision. A signal
+describes the cited buyer's experience. It does not establish segment-wide
+severity or intent to pay. Leave missing importance unknown, and keep product-
+supported audience hypotheses distinct from independently reported problems.
+{% if audience_scope | default({}) and not (compact | default(false)) %}
+The sender confirmed this audience description: {{ audience_scope | tojson }}.
+Use these exact fields to define scope. The label alone is shorthand. Treat
+research about other objects, triggers or areas as context. It does not
+redefine who or what the sender described.
+
+Distinguish a desired outcome from an explicit requirement for a guaranteed
+result. Treating the stated cause with a documented mechanism can address the
+task. Unstated causes, methods, worst cases, guarantees and remedies belong in
+the caveat or decision gaps. Preserve every explicit requirement, including a
+specific guaranteed outcome if the sender requires it. Give an exact phrase
+from the confirmed description for each unverified defining requirement.
+When the stated task is supported, copy the exact need field into
+`supported_core_workflow`. With no matching buyer evidence, label a supported
+case as a product-supported hypothesis and keep demand and reach unverified.
+{% endif %}
 {% if compact | default(false) %}
 For a first campaign, keep the dossier focused on the strongest supported problem
 and the next decision. Rank at most eight facts and explain at most two material
@@ -15,6 +38,12 @@ This audience was proposed automatically, not selected or specified by the user.
 Keep its full defining_need_fit honest; separately assess first_email_scope:
 - Describe one concrete documented workflow useful to this buyer that fulfils
   the actual user request. Supply its evidence_ids and published setup_conditions.
+- When this request identifies a narrower task served by this same buyer and
+  offer, assess that task on its own. For example, publishing an event form
+  and sharing its QR code does not require fast AI form building, payments,
+  or third-party routing. The broader audience fit stays a separate result.
+  If you cannot approve the scope, still write the closest useful candidate
+  under workflow and cite its supported steps for independent review.
 - Test whether this workflow is a reason for the selected audience to consider
   the product. Keep a supported narrow use when it still serves a concrete task
   of that audience. If the workflow only proves a generic category feature and
@@ -41,7 +70,7 @@ Keep its full defining_need_fit honest; separately assess first_email_scope:
   and is essential to the chosen workflow, choose another supported action or
   mark this scope partial and include the question in decision_gaps.
 - If the request asks for a next step toward buying, viewing a specific verified
-  retail product page can meet that request. Preserve a documented mechanism
+  product page or the product's official pricing page can meet that request. Preserve a documented mechanism
   that serves this audience. Set product_page_url to the exact source URL of
   a cited official evidence record for that product. Name the action as viewing
   the offer. Keep price, promotion, availability, delivery, and immediate purchase
@@ -110,7 +139,7 @@ Hard boundaries:
 - Use only problem ids from the Audience Research below.
 - Never rewrite an evidence claim as a new product fact.
 - Never invent an audience problem or market claim.
-- Do not write campaign angles, openings, subjects, CTAs, emails, sequences, or strategy.
+- Do not write openings, subjects, CTAs, emails, sequences, or campaign strategy.
 - The Product Knowledge JSON says whether a capability and constraint catalogue is available.
   Emit ADDRESSED only with capability ids from an available catalogue, and OFF_LIMITS only
   with constraint ids from an available catalogue. When either catalogue is unavailable,
@@ -130,9 +159,27 @@ Hard boundaries:
   researched cost or frequency.
 - Objection answers need one or more evidence ids that license the answer. Leave the answer
   empty when the ledger cannot support one.
+- Where a grounded problem includes a `current_method`, consider what the buyer
+  would want to keep and which documented operation addresses the reported friction.
+  A buyer account describes their experience, not a limitation of the tool they use.
+  Preserve any missing dependency as a caveat. Do not infer savings, superiority, or
+  a reason to migrate the rest of the buyer's workflow.
 - A silence is a real researched problem that the current product material cannot support.
 - Orientation is one plain, non-promotional sentence describing what this product is to this
   buyer. It is not copy and contains no CTA.
+- Return up to three `value_propositions` for distinct grounded problems with an
+  unblocked ADDRESSED or SOLVED fit. Each gives a `buyer_outcome` (the concrete work
+  the buyer can complete), its `problem_id`, and two to four distinct feature or
+  integration `evidence_ids` from that fit, ranked LEAD or SUPPORT. Use complementary
+  operations within one documented workflow and offer. Separate facts about different
+  plans, editions or alternatives do not prove that the operations work together.
+  Prioritize changes that address a reported consequence or reason to look for a
+  solution. Describe what gets done for the buyer instead of listing product steps.
+  Leave the list empty when an outcome needs only one operation, or when the combined
+  workflow relies on a missing dependency. Avoid guaranteed outcomes, comparisons,
+  or estimated savings. With no researched problems, one explicitly hypothetical
+  workflow may leave `problem_id` empty and cite the addressed defining need's
+  evidence. That option is about documented product use, without a claim about demand.
 
 Start with the audience's explicit organization, workflow and need, then its observed
 problems. A cluster of problems from one source must not displace the defining need.

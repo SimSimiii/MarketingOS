@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from hashlib import sha256
 from typing import Any, Literal
 
 from pydantic import BaseModel
@@ -194,6 +195,7 @@ class ModelSession:
         execution_id: str,
         on_call: Callable[[RoleCall], None] | None = None,
         effort: Literal["low", "medium", "high"] | None = None,
+        replay: dict[str, list[str]] | None = None,
     ) -> None:
         self._provider = provider
         self._prompts = prompt_engine
@@ -202,6 +204,12 @@ class ModelSession:
         self._execution_id = execution_id
         self._on_call = on_call
         self._effort = effort
+        # A resumed run can replay closed requests with the exact same inputs.
+        # No model-call event or usage is recorded unless a request is sent.
+        self._replay = {key: list(values) for key, values in (replay or {}).items()}
+        self.completed_responses: dict[str, list[str]] | None = {} if replay is not None else None
+        self.quota_message: str | None = None
+        self.quota_role: str | None = None
         from app.core.config import get_settings
 
         self._credit_meter = None
@@ -257,6 +265,7 @@ class ModelSession:
         system_prompt: str | None = None,
         tools: list[ResearchTool] | None = None,
         max_turns: int | None = None,
+        repair_output: bool = True,
     ) -> T:
         """One turn answered as a single JSON object matching `schema`.
 
@@ -276,8 +285,9 @@ class ModelSession:
             f"(no prose, no code fences):\n{_schema_text(schema)}"
         )
 
+        attempts = _STRUCTURED_ATTEMPTS if repair_output else 1
         last_error: JsonOutputError | None = None
-        for _ in range(_STRUCTURED_ATTEMPTS):
+        for _ in range(attempts):
             response = await self._generate(
                 role, tier, model, system, message, template or "", tools=tools or [], max_turns=max_turns,
             )
@@ -298,7 +308,7 @@ class ModelSession:
 
         raise OutputValidationError(
             f"Role '{role}' did not return valid {schema.__name__} JSON after "
-            f"{_STRUCTURED_ATTEMPTS} attempts: {last_error}",
+            f"{attempts} attempt(s): {last_error}",
             role=role,
             raw_response=last_error.raw_text if last_error else None,
         )
@@ -437,6 +447,13 @@ class ModelSession:
             max_turns=max_turns,
             effort=self._effort,
         )
+        replay_key = None
+        if self.completed_responses is not None and not wanted and image is None:
+            replay_key = sha256(request.model_dump_json().encode()).hexdigest()
+            if saved := self._replay.get(replay_key):
+                content = saved.pop(0)
+                self.completed_responses.setdefault(replay_key, []).append(content)
+                return content
         hold = None
         if self._credit_meter is not None:
             try:
@@ -465,10 +482,15 @@ class ModelSession:
         try:
             response = await self._send(request, role, model)
         except ProviderError as exc:
+            if isinstance(exc.__cause__, ProviderCallError) and exc.__cause__.quota_exhausted:
+                self.quota_message = exc.__cause__.user_message or "Try again after the model quota resets."
+                self.quota_role = role
             if hold is not None and exc.details.get("request_sent") is False:
                 self._credit_meter.release_unsent(hold)
             raise
         duration_ms = (time.perf_counter() - started) * 1000
+        if replay_key is not None and self.completed_responses is not None:
+            self.completed_responses.setdefault(replay_key, []).append(response.content)
         resolved_model = response.model or model
         try:
             cost_usd = (

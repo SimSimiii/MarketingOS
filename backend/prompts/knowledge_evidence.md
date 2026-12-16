@@ -74,8 +74,11 @@ record that as a Pro offer with those terms; never “exports cost $29/month”.
 pages disagree, retain their distinct subjects/conditions/dates and note the conflict; do
 not silently select a current price. A retrieval date does not prove the terms are current.
 Keep published country, storefront, eligibility or variant restrictions with the
-offer term. A currency alone does not establish a country, and an English-language
-page does not establish worldwide pricing.
+offer term. For services involving a visit, delivery or shipment, extract documented
+service areas and exceptions, shipping or handling charges, eligibility and order
+conditions as separate offer facts. Preserve whether a fee is additional and whether
+a turnaround is typical or guaranteed. A currency alone does not establish a country,
+and an English-language page does not establish worldwide pricing.
 Do not omit the base price of a named plan while extracting its included features. When
 the name is a heading above the amount, copy the contiguous Markdown block, including
 its original newlines and heading markers. Do not reconstruct “Plan: $29/month” when the

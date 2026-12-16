@@ -132,7 +132,7 @@ def admitted_job(function):
                 root = db.get(Brand, bound["brand_id"])
         if root is None:
             raise WorkLimitError("The requested workspace no longer exists.", 404)
-        permit = Reservation(engine, root.owner_id)
+        permit = Reservation(engine, root.owner_id, resume=bound.get("resume_from") is not None)
         token = current_work.set(permit)
         try:
             return function(*args, **kwargs)

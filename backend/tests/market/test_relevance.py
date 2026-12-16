@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
-from app.knowledge.artifacts import BusinessProfile, KnowledgeArtifacts
+from app.knowledge.artifacts import BusinessProfile, Grounding, KnowledgeArtifacts
 from app.knowledge.ledger import Evidence, EvidenceKind, EvidenceLedger
 from app.knowledge.store import ArtifactScope, ArtifactStore
 from app.market.audience_research import AudienceProblem, AudienceResearch
@@ -26,6 +26,7 @@ from app.market.relevance import (
     RelevanceProposal,
     RelevanceValidationError,
     SilenceProposal,
+    ValuePropositionProposal,
     normalize_dossier,
     withheld_evidence_ids,
 )
@@ -165,6 +166,47 @@ def test_unknown_and_duplicate_rankings_are_normalized_without_touching_the_ledg
     assert dossier.validation_counts.dropped_items == 2
     assert dossier.validation_counts.normalized_items >= 1
     assert complete.ids == {"E1", "E2", "E3"}, "WITHHOLD is not a licensing mutation"
+
+
+@pytest.mark.parametrize("second_band", [RelevanceBand.SUPPORT, RelevanceBand.WITHHOLD])
+def test_value_proposition_requires_a_positive_fit_for_every_mechanism(second_band):
+    complete = ledger()
+    complete.entries.append(Evidence(
+        id="E4", kind=EvidenceKind.FEATURE,
+        claim="Save inbox replies as reusable warranty templates.",
+        verbatim="Save inbox replies as reusable warranty templates.", source="product docs",
+    ))
+    audience = research()
+    audience.problems[0].grounding = Grounding.GROUNDED
+    proposal = RelevanceProposal(
+        ranked_relevance=[
+            RankedRelevanceProposal(evidence_id="E2", band=RelevanceBand.LEAD, why="One shared inbox"),
+            RankedRelevanceProposal(evidence_id="E4", band=second_band, why="Reuse the approved reply"),
+        ],
+        problem_fits=[ProblemFitProposal(
+            problem_id="P1", verdict=FitVerdict.ADDRESSED, evidence_ids=["E2", "E4"],
+            capability_ids=["inbox"], caveat="Connect the shared inbox first.",
+        )],
+        value_propositions=[
+            ValuePropositionProposal(buyer_outcome="Answer repeat requests with saved replies in the shared inbox.",
+                                     problem_id="P2", evidence_ids=["E2", "E4"]),
+            ValuePropositionProposal(buyer_outcome="Answer repeat requests with saved replies in the shared inbox.",
+                                     problem_id="P1", evidence_ids=["E2", "E4"]),
+        ],
+    )
+    dossier = normalize_dossier(
+        proposal, ledger=complete, research=audience, positioning=positioning(),
+        knowledge_id=uuid4(), knowledge_version=1, research_id=uuid4(), research_version=1,
+        market_scan_id=uuid4(), market_scan_version=1, capability_ids={"inbox"},
+    )
+
+    if second_band is RelevanceBand.SUPPORT:
+        [value] = dossier.value_propositions
+        assert value.problem_id == "P1"
+        assert value.evidence_ids == ["E2", "E4"]
+        assert value.conditions == ["Connect the shared inbox first."]
+    else:
+        assert dossier.value_propositions == []
 
 
 def test_an_unclassified_fact_takes_no_territory_from_the_catch_all_axis():

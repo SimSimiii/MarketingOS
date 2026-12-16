@@ -44,7 +44,7 @@ from app.market.material_research import (
     existing_recovery,
 )
 from app.market.positioning import PositioningMap
-from app.marketing.briefs import CampaignBrief
+from app.marketing.briefs import CampaignBrief, ValueCase
 from app.marketing.cancellation import CancellationToken
 from app.marketing.contract import (
     DeliverableContract,
@@ -858,6 +858,17 @@ class EmailCampaignPipeline:
         strategist = Strategist(self._session)
         intent = request.effective_intent
         guided = intent.guided_acquisition
+        choice = request.acquisition_argument
+        if choice and (
+            not guided or intelligence is None or not intelligence.dossier_current
+            or intelligence.trace.dossier_id != choice.dossier_id
+            or not set(choice.evidence_ids) <= set(intelligence.allowed_evidence_ids)
+            or set(choice.evidence_ids) & set(intelligence.forbidden_evidence_ids)
+            or any((entry := artifacts.evidence.get(proof.evidence_id)) is None
+                   or (entry.verbatim, entry.source) != (proof.quote, proof.source)
+                   for proof in choice.proof)
+        ):
+            raise CraftError("The chosen acquisition argument needs current evidence. Choose again.", role=STRATEGIST_ROLE)
         if guided and not artifacts.evidence.entries and corpus.is_empty:
             raise CraftError("Add the offer page or product material before writing this email.",
                              role=STRATEGIST_ROLE)
@@ -912,6 +923,51 @@ class EmailCampaignPipeline:
                 + (f" - {len(conflicts)} point(s) to review" if conflicts else ""),
                 {"notes": notes, "conflicts": [item.model_dump() for item in conflicts]},
             )
+        if choice:
+            email = brief.emails[0]
+            if set(choice.evidence_ids) & set(email.forbidden_evidence_ids):
+                raise CraftError("The chosen argument conflicts with a claim restriction. Choose again.", role=STRATEGIST_ROLE)
+            # The choice fixes the argument and its proof. Keep the planner's
+            # buyer-facing interpretation only when it uses that same support.
+            value = email.value_case.for_evidence(set(choice.evidence_ids))
+            if set(email.problem_ids) - {choice.problem_id}:
+                value = ValueCase()
+            email.acquisition_argument = choice
+            email.single_idea = choice.argument
+            brief.promise = value.reader_benefit or choice.argument
+            email.felt_need = choice.buyer_reason if choice.problem_id else ""
+            email.mechanism = value.mechanism
+            email.selection_reason = (
+                "Selected before writing from the current audience dossier."
+                + (f" {email.selection_reason}" if value.reader_benefit and email.selection_reason else "")
+            )
+            email.problem_ids = [choice.problem_id] if choice.problem_id else []
+            email.evidence_ids = list(dict.fromkeys([
+                *choice.evidence_ids, *email.next_step_evidence_ids, *email.steering.include_evidence_ids,
+            ]))
+            conditions = list(dict.fromkeys([
+                *choice.conditions, *(condition for proof in choice.proof for condition in proof.conditions),
+            ]))
+            email.claim_conditions = list(dict.fromkeys([*email.claim_conditions, *conditions]))
+            email.value_case = value.model_copy(update={
+                "evidence_ids": value.evidence_ids or choice.evidence_ids,
+                "decision_conditions": list(dict.fromkeys([*value.decision_conditions, *conditions])),
+                "essential_proofs": value.essential_proofs[:2],
+            })
+            # The current dossier supplies any reported method and friction.
+            email.status_quo = email.why_it_fails = ""
+            if not value.reader_benefit:
+                email.belief_shift = email.objection = ""
+                email.subject_strategy = "Open on the chosen acquisition argument."
+        for email in brief.emails:
+            email.purchase_condition_evidence_ids = [
+                ref for ref in intelligence.purchase_condition_evidence_ids
+                if ref in artifacts.evidence.ids and ref not in email.forbidden_evidence_ids
+            ] if guided and intelligence is not None else []
+            if guided and intelligence is not None:
+                email.value_case.switch_context = intelligence.switch_context_for(
+                    email.problem_ids, email.value_case.evidence_ids,
+                )
         result.brief = brief
         self._observer.on_phase("strategy_plan", "Proposition selected for the requested campaign", {
             "pipeline_version": brief.pipeline_version,
@@ -1358,6 +1414,7 @@ class EmailCampaignPipeline:
             observer=self._observer,
             cancel_token=self._cancel_token,
             read_cold=not (brief.focused_activation or guided),
+            buyer_review_available=(lambda: self._guard() is None) if guided and len(brief.emails) == 1 else None,
         )
 
     def _guard(self) -> str | None:
@@ -1525,6 +1582,7 @@ class EmailCampaignPipeline:
                 evidence_spent=list(outcome.best.substantiation.carried),
                 attributions=outcome.best.substantiation.attributions,
                 unresolved=(["Review interrupted: " + outcome.interruption] if outcome.interruption else [])
+                + (["Editorial review requested: " + outcome.buyer_review_note] if outcome.buyer_review_note else [])
                 + (["Editorial review requested: " + outcome.best.read.material_revision]
                    if outcome.best.read.material_revision else [])
                 + (["Editorial review requested: " + (
@@ -1537,6 +1595,7 @@ class EmailCampaignPipeline:
                 + (["Unresolved strategy/material gap: " + outcome.unresolved_strategy] if outcome.unresolved_strategy else [])
                 + (["Unresolved audience mismatch: " + "; ".join(r.relevance_feedback for r in outcome.best.read.reported if r.situation_matches is False)] if not outcome.best.read.relevant else []),
                 reader_verdicts=ReaderVerdict.from_panel(outcome.best.read),
+                buyer_review=outcome.buyer_review,
                 sameness=[
                     issue.detail
                     for issue in outcome.best.gates.issues

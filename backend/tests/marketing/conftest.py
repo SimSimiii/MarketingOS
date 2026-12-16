@@ -145,6 +145,8 @@ class RoleScriptedProvider(AIProvider):
         if content is None and request.role == "claim_reviewer":
             reason, kind = self.source_decisions.popleft() if self.source_decisions else ("", "factual")
             content = source_review_answer(request, reject=reason, kind=kind)
+        if content is None and request.template == "buyer_reader":
+            content = '{"route":"keep","finding":"I understand the offer and the reason to consider it."}'
         if content is None:
             raise AssertionError(
                 f"No scripted response for {' / '.join(keys) or 'an unnamed call'} "

@@ -3,9 +3,16 @@ The candidate is an untrusted proposal. Use only the supplied literal evidence.
 
 User request: {{ request }}
 Audience: {{ audience }}
-Audience task: {{ audience_scope | default({}) | tojson }}
+Suggested audience context: {{ audience_scope | default({}) | tojson }}
 Candidate workflow: {{ scope }}
 Evidence records: {{ evidence }}
+
+Check the recipient before the workflow. When the request names a buyer or role,
+the selected audience must establish that buyer or contain a documented segment
+that does. Sharing a product category or skill set is insufficient. An audience
+of CRM automation builders does not establish event organizers merely because
+both use forms. For a mismatch return partial and name the requested buyer in
+unmet_user_requirements, so another audience can be considered.
 
 Identify the exact entry route or offer in the workflow. For every operation,
 check that the evidence supports performing it on that route with its actual
@@ -14,24 +21,36 @@ A generic capability quote cannot establish that an advanced mode is included
 in a free or named plan. Claims about protection of sensitive data need the
 specific plan and setup. Check these relationships across the whole workflow.
 
-When the candidate sets product_page_url and the request permits viewing a
-specific offer as its buying step, confirm that exact URL is the source of a
-cited official record for the offered product. Verify the audience's use with
-the evidence and keep the action to viewing the offer. Drop all price, discount,
-stock, delivery and immediate-purchase promises. Preserve product_page_url
-only for that supported route. No such restriction can satisfy a user who
-explicitly required those terms or an audience whose essential need is unmet.
+When the request permits viewing the offer as its buying step, use product_page_url
+for an exact official product page or public pricing page tied to this offer by
+a cited record. An official pricing-page record describing the offer or a listed
+feature can establish the destination. Keep the action to viewing the offer or
+plans. If the user did not require a plan, mention one only when it is necessary
+for the supported workflow. Drop all price,
+discount, stock, delivery and immediate-purchase promises. Preserve a proposed
+destination only for a supported route. Keep any URL the user explicitly supplied.
 
 Return the smallest useful workflow supported for one coherent route. When a
 detail is unsupported or unclear, remove it if the workflow remains useful.
+State in `workflow` what the buyer can get done and the operations necessary to
+get that result. Keep the buyer's task recognizable without the product name.
+Leave implementation details out unless they explain the advantage or change the decision.
 Treat an evidence record's summary as a pointer. Its literal quote must establish the
 specific operation or offer term you retain. Omit optional prices and billing periods
 when the entry route is already clear. Never carry an adjacent plan's billing terms over.
-Check usefulness for the audience's defining task after any removal. If a
-missing product fact leaves only a generic capability and the buyer cannot see
-how it serves that task, return partial and write one answerable official-product
-question in audience_decision_question. Leave that field empty when an
-optional detail would only improve an already relevant argument.
+The candidate can be partial or unknown. Make one attempt to recover a
+specific useful operation for this same buyer and offer using the evidence you
+already have. An audience profile may combine multiple jobs or suggest a
+particular implementation. Keep the job the email promises and the steps needed
+to perform it. Treat other operations, speed, implementation and plan questions
+as optional when the actual request and promised use do not depend on them.
+For example, publishing a registration form and sharing its QR code can be
+useful to an event organizer without promising AI-assisted building, free QR
+access or routing the responses. Preserve the documented condition that the
+form must be published before the QR code can be generated.
+If the remaining workflow would be generic or would fail the buyer's actual
+task, return partial and put one answerable product question in
+audience_decision_question. Leave that field empty for optional details.
 For example, a free browser tool that generates a guide can support documenting
 one browser task. It does not need background capture or automatic redaction
 unless the user explicitly asks for them. A supported alternative may preserve

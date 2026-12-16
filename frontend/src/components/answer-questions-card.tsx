@@ -71,6 +71,11 @@ export function AnswerQuestionsCard({
         return;
       }
       const advice = await api.getCampaignGenerationAdvice(campaignId);
+      if (advice.acquisition_choices?.length) {
+        refreshPage();
+        router.push(`/campaigns/${campaignId}#acquisition-argument`);
+        return;
+      }
       if (
         advice.override_required &&
         !window.confirm(

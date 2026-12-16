@@ -179,7 +179,10 @@ export function DashboardView() {
           (total, brand) => total + brand.pending_proof + brand.unseen_alerts,
           0,
         );
-        const delivered = campaigns?.filter((campaign) => campaign.last_run_status === "completed").length;
+        const delivered = campaigns?.reduce((total, campaign) => total + (
+          campaign.last_run_status === "completed" && !campaign.last_run_needs_review
+            ? campaign.last_run_delivered_emails ?? 0 : 0
+        ), 0);
         const tasks = tasksFrom(running, campaigns ?? [], brands ?? [], loadedAt);
         const firstVisit = brands !== null && brands.length === 0;
 
@@ -271,9 +274,9 @@ export function DashboardView() {
                     icon={Mail}
                   />
                   <StatTile
-                    label="With finished emails"
+                    label="Emails ready to copy"
                     value={delivered ?? "—"}
-                    hint="Read cold before you see them"
+                    hint="From the latest run of each campaign"
                     href="/campaigns"
                     icon={MailCheck}
                   />

@@ -46,13 +46,13 @@ def test_only_fast_will_write_from_material_that_proves_nothing():
     assert PRESETS["maximum"].require_proof is True
 
 
-def test_every_preset_defaults_to_the_model_that_cleared_the_sellable_bar():
+def test_every_preset_defaults_to_current_sol():
     """Preset pricing comes from call count rather than weaker default models."""
     for preset in PRESETS.values():
         router = ModelRouter(preset.model_overrides)
-        assert router.resolve("email_writer", ModelTier.DEEP) == "gpt-5.6-sol"
-        assert router.resolve("blind_reader", ModelTier.BALANCED) == "gpt-5.6-sol"
-        assert router.resolve("knowledge_compiler", ModelTier.FAST) == "gpt-5.6-sol"
+        assert router.resolve("email_writer", ModelTier.DEEP) == "gpt-6.2-sol"
+        assert router.resolve("blind_reader", ModelTier.BALANCED) == "gpt-6.2-sol"
+        assert router.resolve("knowledge_compiler", ModelTier.FAST) == "gpt-6.2-sol"
 
 
 def test_a_user_can_still_put_a_whole_run_on_one_model():

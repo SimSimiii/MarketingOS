@@ -71,6 +71,12 @@ _NON_RETRYABLE_ASSISTANT_ERRORS = frozenset(
 )
 
 
+def _quota_exhausted(detail: str) -> bool:
+    return any(marker in detail.casefold() for marker in (
+        "usage limit", "you've hit your limit", "you’ve hit your limit", "subscription limit",
+    ))
+
+
 def _assistant_failure(kind: str, detail: str) -> ProviderCallError:
     """Preserve the CLI's useful synthetic error before the SDK discards it.
 
@@ -90,9 +96,11 @@ def _assistant_failure(kind: str, detail: str) -> ProviderCallError:
     message = f"Claude Code {label}: {explanation}"
     if not message.endswith("."):
         message += "."
+    exhausted = _quota_exhausted(explanation)
     return ProviderCallError(
         message + guidance,
-        retryable=kind not in _NON_RETRYABLE_ASSISTANT_ERRORS,
+        retryable=not exhausted and kind not in _NON_RETRYABLE_ASSISTANT_ERRORS,
+        quota_exhausted=exhausted,
     )
 
 
@@ -104,10 +112,12 @@ def _result_failure(message: ResultMessage) -> ProviderCallError:
     subtype = getattr(message, "subtype", "unknown error")
     if not detail:
         detail = f"HTTP {status}" if status else f"result subtype {subtype}"
-    retryable = bool(status and status >= 500) or subtype == "error_during_execution"
+    exhausted = _quota_exhausted(detail)
+    retryable = not exhausted and (bool(status and status >= 500) or subtype == "error_during_execution")
     return ProviderCallError(
         f"Claude Code call failed: {detail}",
         retryable=retryable,
+        quota_exhausted=exhausted,
     )
 
 

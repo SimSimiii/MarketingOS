@@ -677,9 +677,9 @@ async def test_the_critic_can_send_back_copy_a_cold_reader_liked(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("critic_answer,needs_review", [(CRITIQUE_REVISE, True), (CRITIQUE_SHIP, False)])
+@pytest.mark.parametrize("critic_answer,has_suggestion", [(CRITIQUE_REVISE, True), (CRITIQUE_SHIP, False)])
 async def test_final_critic_revision_remains_visible_even_when_the_reader_liked_the_email(
-    provider: RoleScriptedProvider, request_fixture: CampaignRequest, critic_answer, needs_review,
+    provider: RoleScriptedProvider, request_fixture: CampaignRequest, critic_answer, has_suggestion,
 ):
     from app.models.campaign_execution import CampaignExecution
     from app.models.enums import ExecutionStatus
@@ -692,12 +692,13 @@ async def test_final_critic_revision_remains_visible_even_when_the_reader_liked_
     assert result.report.delivered == 1
     assert result.report.emails[0].clean and result.report.emails[0].landed
     assert any("Editorial review requested:" in note
-               for note in result.report.emails[0].unresolved) is needs_review
+               for note in result.report.emails[0].unresolved) is has_suggestion
     persisted = CampaignExecution(
         campaign_id=uuid4(), status=ExecutionStatus.COMPLETED,
         result={"report": result.report.model_dump(mode="json"), "run_status": result.status},
     )
-    assert persisted.needs_review is needs_review
+    assert not persisted.needs_review
+    assert persisted.delivery_status == ("ready_with_suggestions" if has_suggestion else "ready")
 
 
 @pytest.mark.asyncio

@@ -4,7 +4,8 @@ from uuid import UUID
 from sqlmodel import col, func, select
 
 from app.models.campaign_execution import CampaignExecution
-from app.models.enums import ExecutionStatus
+from app.models.enums import AssetType, ExecutionStatus
+from app.models.generated_asset import GeneratedAsset
 from app.repositories.base import BaseRepository
 
 
@@ -48,7 +49,7 @@ class CampaignExecutionRepository(BaseRepository[CampaignExecution]):
         )
         return list(self.session.exec(statement))
 
-    def latest_by_campaign(self, campaign_ids=None) -> dict[UUID, tuple[ExecutionStatus, object, bool]]:
+    def latest_by_campaign(self, campaign_ids=None) -> dict[UUID, tuple[ExecutionStatus, object, bool, int]]:
         """Most recent run per campaign: status, created_at and review warning.
 
         One grouped query for the whole list - the campaigns index needs a
@@ -63,7 +64,10 @@ class CampaignExecutionRepository(BaseRepository[CampaignExecution]):
             .group_by(col(CampaignExecution.campaign_id))
             .subquery()
         )
-        statement = select(CampaignExecution).join(
+        email_count = select(func.count(col(GeneratedAsset.id))).where(
+            GeneratedAsset.campaign_execution_id == CampaignExecution.id, GeneratedAsset.asset_type == AssetType.EMAIL,
+        ).scalar_subquery()
+        statement = select(CampaignExecution, email_count).join(
             newest,
             (col(CampaignExecution.campaign_id) == newest.c.campaign_id)
             & (col(CampaignExecution.created_at) == newest.c.created_at),
@@ -73,7 +77,7 @@ class CampaignExecutionRepository(BaseRepository[CampaignExecution]):
         return {
             execution.campaign_id: (
                 execution.status, execution.created_at,
-                execution.needs_review,
+                execution.needs_review, count,
             )
-            for execution in self.session.exec(statement)
+            for execution, count in self.session.exec(statement)
         }

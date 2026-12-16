@@ -133,6 +133,14 @@ Parameters:
   LandingDistributionId:
     Type: String
     Default: ""
+  LandingDomain:
+    Type: String
+    Default: orqagent.com
+    Description: Public hostname used in the landing page metadata.
+  PilotContactEmail:
+    Type: String
+    Default: ""
+    Description: Monitored inbox for pilot requests. Leave blank until a mailbox is ready.
 
   AllowPublicSignup:
     Type: String
@@ -778,6 +786,8 @@ Resources:
           - { Name: LANDING_S3_BUCKET, Type: PLAINTEXT, Value: !Ref LandingBucket }
           - { Name: CLOUDFRONT_DISTRIBUTION_ID, Type: PLAINTEXT, Value: !Ref LandingDistributionId }
           - { Name: CONSOLE_APP_URL, Type: PLAINTEXT, Value: !Ref ConsoleAppUrl }
+          - { Name: LANDING_DOMAIN, Type: PLAINTEXT, Value: !Ref LandingDomain }
+          - { Name: PILOT_CONTACT_EMAIL, Type: PLAINTEXT, Value: !Ref PilotContactEmail }
       LogsConfig:
         CloudWatchLogs:
           Status: ENABLED

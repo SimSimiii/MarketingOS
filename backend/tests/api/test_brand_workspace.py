@@ -20,9 +20,14 @@ from app.ingestion.documents import SourceType
 from app.knowledge.artifacts import KnowledgeArtifacts
 from app.knowledge.ledger import Evidence, EvidenceKind, EvidenceLedger
 from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
+from app.models.agent_execution import AgentExecution
+from app.models.campaign_execution import CampaignExecution
+from app.models.enums import AssetType, ExecutionStatus
+from app.models.generated_asset import GeneratedAsset
 from app.models.knowledge_document import KnowledgeDocument
 from app.models.market import ProofCandidateRow, RadarEventRow
 from app.orchestration import background_jobs
+from app.services.knowledge_service import KnowledgeService
 from tests.api.test_knowledge_base import compile_for_brand
 
 
@@ -90,6 +95,98 @@ def test_product_offers_keep_their_sources_and_destination_under_one_brand(clien
         assert prepared.json()["cta_url"] == prepared.json()["product_url"] == product["url"]
         stranger = client.post("/api/knowledge", json={"brand_id": product["id"], "url": sibling["url"]})
         assert stranger.status_code == 422
+
+
+def test_product_followup_keeps_brand_defaults_and_flags_only_its_changed_sources(client, engine, monkeypatch):
+    merchant = make_brand(client, "Field & Form")
+    other_merchant = make_brand(client, "Another store")
+    product, sibling = [
+        client.post(f"/api/brands/{merchant['id']}/products", json={
+            "name": name, "url": f"https://shop.example/{path}",
+        }).json()
+        for name, path in [("Oak table", "table"), ("Planner", "planner")]
+    ]
+    defaults = {"sender_name": "Avery at Field & Form", "directions": "Write for customers in Canada."}
+    preference_endpoint = "/api/brands/{}/campaign-preferences"
+    assert client.put(preference_endpoint.format(merchant["id"]), json=defaults).json() == defaults
+    assert client.get(preference_endpoint.format(sibling["id"])).json() == defaults
+    assert client.get(preference_endpoint.format(other_merchant["id"])).json() == {"sender_name": "", "directions": ""}
+    payload = {
+        "brand_id": product["id"], "name": product["name"],
+        "intent": {"objective": "acquisition", "own_offer_acquisition": True},
+    }
+    initial = client.post("/api/campaigns", json={
+        **payload, "request": "Write exactly one email introducing the table to new buyers.",
+    })
+    assert initial.status_code == 201, initial.text
+    original = initial.json()
+    renewed = client.post("/api/campaigns", json={
+        **payload, "request": f"Write exactly one email introducing the table for small rooms. {defaults['directions']}",
+        "sender_name": defaults["sender_name"],
+    })
+    assert renewed.status_code == 201, renewed.text
+    followup = renewed.json()
+    assert followup["id"] != original["id"]
+    assert followup["cta_url"] == original["cta_url"] == product["url"]
+    assert followup["sender_name"] == defaults["sender_name"]
+    assert original["sender_name"] is None
+
+    product_id = UUID(product["id"])
+    quote = "Oak table seats six when extended."
+    retained = "Crafted in oak."
+    passage = "Seat six when you extend the table."
+    with Session(engine) as db:
+        page = KnowledgeDocument(title="Oak table", source_type=SourceType.WEBSITE,
+                                 source_url=product["url"], content=f"{quote} {retained}", brand_id=product_id)
+        db.add(page)
+        db.flush()
+        ArtifactStore(db).save(ArtifactScope(brand_id=product_id), KnowledgeArtifacts(), fingerprint_documents([page]))
+        execution = CampaignExecution(campaign_id=UUID(original["id"]), status=ExecutionStatus.COMPLETED,
+                                      result={"report": {"delivered": 1, "promised": 1}})
+        db.add(execution)
+        db.flush()
+        actor = AgentExecution(campaign_execution_id=execution.id, agent_id="email_writer", agent_name="Email Writer",
+                               sequence_order=1)
+        db.add(actor)
+        db.flush()
+        db.add(GeneratedAsset(
+            campaign_execution_id=execution.id, agent_execution_id=actor.id, asset_type=AssetType.EMAIL,
+            title="Make room at the table", content=f"{passage} {retained}",
+            asset_metadata={"semantic_review": {
+                "approved": True,
+                "sources": {"E1": product["url"], "E2": product["url"]},
+                "decision": {"claims": [
+                    {"status": "supported", "text": text, "citations": [{"source_id": key, "quote": literal}]}
+                    for text, key, literal in [(passage, "E1", quote), (retained, "E2", retained)]
+                ]},
+            }},
+        ))
+        db.commit()
+        execution_id = str(execution.id)
+
+    endpoint = f"/api/brands/{product_id}/product-source-review"
+    assert client.get(endpoint).json()["impacts"] == []
+
+    async def read_updated_page(self, source, *, brand_id, crawl):
+        assert (source, brand_id, crawl) == (product["url"], product_id, False)
+        row = KnowledgeDocument(title="Oak table", source_type=SourceType.WEBSITE, source_url=source,
+                                content=f"Oak table seats four when extended. {retained}", brand_id=brand_id)
+        self._session.add(row)
+        self._session.commit()
+        return [row]
+
+    monkeypatch.setattr(KnowledgeService, "ingest_source", read_updated_page)
+    review = client.post(endpoint)
+    assert review.status_code == 200, review.text
+    assert review.json()["evidence_needs_refresh"]
+    assert [impact["passages"] for impact in review.json()["impacts"]] == [[passage]]
+    assert review.json()["impacts"][0]["execution_id"] == execution_id
+    assert client.get(endpoint).json() == review.json()
+    assert client.get(f"/api/brands/{sibling['id']}/product-source-review").json()["impacts"] == []
+    campaigns = client.get(f"/api/campaigns?brand_id={product_id}").json()
+    assert {row["id"]: row["last_run_delivered_emails"] for row in campaigns} == {
+        original["id"]: 1, followup["id"]: 0,
+    }
 
 
 @pytest.mark.parametrize("distributed", [False, True])

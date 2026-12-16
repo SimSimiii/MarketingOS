@@ -8,6 +8,7 @@ from app.knowledge.corpus import Document
 from app.knowledge.ledger import Evidence, EvidenceKind
 from app.marketing.contract import parse_contract
 from app.marketing.direct import direct_brief
+from app.marketing.email_copy import render_email
 from app.marketing.forecast import forecast
 from app.marketing.intent import CampaignIntent
 from app.marketing.pipeline import EmailCampaignPipeline
@@ -55,7 +56,7 @@ async def test_affiliate_acquisition_reaches_every_model_and_keeps_the_supplied_
     assert result.brief.emails[0].merchant_offer_url == request.product_url
     assert result.emails[0].sign_off == ("- Alice" if sender_name else "")
     assert not result.report.reads_expected
-    assert provider.calls_by_role["blind_reader"] == 0
+    assert provider.calls_by_role["blind_reader"] == 1
     assert "Affiliate acquisition" in provider.requests_for("strategist")[0].system_prompt
     assert "Write for the buying decision" in provider.requests_for("email_writer")[0].system_prompt
     assert "Affiliate acquisition review" in provider.requests_for("claim_reviewer")[0].system_prompt
@@ -84,7 +85,7 @@ async def test_own_offer_uses_the_guided_acquisition_roles_and_a_commercial_dest
     assert brief.own_offer_acquisition and not brief.affiliate_purchase
     assert brief.next_step_url == (link or "https://example.com/start")
     assert result.emails[0].sign_off == "- Notewright"
-    assert dict(provider.calls_by_role) == {"strategist": 1, "email_writer": 1, "claim_reviewer": 1}
+    assert dict(provider.calls_by_role) == {"strategist": 1, "email_writer": 1, "claim_reviewer": 1, "blind_reader": 1}
     strategy = provider.requests_for("strategist")[0].system_prompt
     writer = provider.requests_for("email_writer")[0].system_prompt
     assert profile_only not in strategy and profile_only not in writer
@@ -93,6 +94,46 @@ async def test_own_offer_uses_the_guided_acquisition_roles_and_a_commercial_dest
     assert "voice of the business selling the offer" in writer
     assert "Lien affilié" not in writer
     assert "Own-offer acquisition review" in provider.requests_for("claim_reviewer")[0].system_prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("evidence_id", "label", "payoff"), [
+    ("E3", "See how release notes work", "See how merged commits become release notes"),
+    ("E2", "Explore Notewright plans", "See available plans"),
+])
+async def test_guided_introduction_can_export_a_discovery_cta_without_plan_copy(evidence_id, label, payoff):
+    _, artifacts, policy = inputs()
+    excerpt = "Notewright uses your merged commits to draft release notes."
+    artifacts.evidence.entries.append(Evidence(
+        id="E3", kind=EvidenceKind.FEATURE, claim=excerpt, verbatim=excerpt,
+        source="https://example.com/features/release-notes",
+    ))
+    destination = artifacts.evidence.get(evidence_id).source
+    request = CampaignRequest(
+        name="Introduction", request="Introduce Notewright to new customers through its release-note workflow.",
+        intent=CampaignIntent(objective="acquisition", own_offer_acquisition=True),
+        product_url="https://example.com",
+    )
+    plan = json.loads(campaign_brief(1))
+    plan["emails"][0].update(
+        next_step_url=destination, call_to_action=label, next_step_value=payoff,
+        next_step_evidence_ids=[evidence_id],
+    )
+    draft = email_draft(
+        subject="From merged commits to release notes", preview="Give your next release note a head start",
+        body="Notewright drafts a release note in about nine seconds.", cta=label,
+    ).replace("PS: The free tier stays free after the trial ends.\n", "")
+    provider = RoleScriptedProvider({"strategist": json.dumps(plan), "email_writer": draft})
+    result = await EmailCampaignPipeline(
+        session=make_session(provider), knowledge=FakeKnowledgeGateway(compiled=artifacts), policy=policy,
+    ).run(request)
+    assert len(result.emails) == 1, result.abort_reason
+    assert result.brief.emails[0].next_step_url == destination
+    exported = render_email(result.emails[0], cta_url=destination)
+    assert f"{label} → {destination}" in exported
+    assert "$29" not in exported
+    assert f"{label} → {destination}" in provider.requests_for("claim_reviewer")[0].system_prompt
+    assert dict(provider.calls_by_role) == {"strategist": 1, "email_writer": 1, "claim_reviewer": 1, "blind_reader": 1}
 
 
 @pytest.mark.asyncio
@@ -199,7 +240,7 @@ async def test_guided_acquisition_explores_diverse_sources_and_keeps_combined_pr
     writer = provider.requests_for("email_writer")[0].system_prompt
     assert all(fact.verbatim in strategy and fact.verbatim in writer for fact in facts)
     assert "Possible buying situation (illustration, never a fact about the recipient): A partner" in writer
-    assert dict(provider.calls_by_role) == {"strategist": 1, "email_writer": 1, "claim_reviewer": 1}
+    assert dict(provider.calls_by_role) == {"strategist": 1, "email_writer": 1, "claim_reviewer": 1, "blind_reader": 1}
 
 
 @pytest.mark.parametrize("read", [READ_PASS, READ_FAIL])

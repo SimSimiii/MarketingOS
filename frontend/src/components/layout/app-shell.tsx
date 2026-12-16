@@ -10,7 +10,7 @@ import { normalizePath } from "@/lib/paths";
  * session-renewal screen is one of them - it is a moment between two pages,
  * and a sidebar full of links behind it would ask for data with a session
  * that is being replaced. */
-const BARE_ROUTES = new Set(["/login", "/register", "/session/renew"]);
+const BARE_ROUTES = new Set(["/login", "/register", "/session/renew", "/review"]);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = normalizePath(usePathname());

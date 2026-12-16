@@ -59,23 +59,15 @@ class ClaudeModel(StrEnum):
 class OpenAIModel(StrEnum):
     """The GPT models MarketingOS is allowed to route work to.
 
-    Full slugs, not aliases: unlike the Claude CLI, Codex takes the exact model
-    name and OpenAI retires slugs on dated schedules rather than moving an
-    alias forward. That makes this list perishable by construction - it is
-    correct as of 2026-08-26 and will need revisiting. Two consequences are
-    designed for rather than fought:
-
-    - `gpt-5.4` and `gpt-5.4-mini` are deliberately absent. They retire from
-      Codex on 2026-08-31, so shipping them would mean shipping a default that
-      breaks within the week.
-    - The picker accepts a slug that is not in this list (see
-      `app.ai.roles.validate_overrides`), so a model released tomorrow is
-      usable today without a deploy.
+    Codex takes exact slugs. Explicit overrides can still use slugs outside
+    the picker, including models stored in older campaigns.
     """
 
     #: The default for a ChatGPT-authenticated Codex session.
-    SOL = "gpt-5.6-sol"
-    TERRA = "gpt-5.6-terra"
+    SOL = "gpt-6.2-sol"
+    TERRA = "gpt-6.1-terra"
+    LEGACY_SOL = "gpt-5.6-sol"
+    LEGACY_TERRA = "gpt-5.6-terra"
     LUNA = "gpt-5.6-luna"
     #: ChatGPT Pro only - a run that asks for it on a lesser plan fails the
     #: call rather than quietly downgrading.
@@ -166,15 +158,15 @@ MODEL_CATALOG: dict[str, ModelSpec] = {
         ModelSpec(
             id=OpenAIModel.TERRA,
             vendor=ModelVendor.OPENAI,
-            label="GPT-5.6 Terra",
-            blurb="Mid-weight GPT. Synthesis and summarizing.",
+            label="GPT-6.1 Terra",
+            blurb="Source extraction, synthesis and summarizing.",
             tools=_OPENAI_TOOLS,
         ),
         ModelSpec(
             id=OpenAIModel.SOL,
             vendor=ModelVendor.OPENAI,
-            label="GPT-5.6 Sol",
-            blurb="OpenAI's strongest, and what Codex picks by default.",
+            label="GPT-6.2 Sol",
+            blurb="Campaign strategy, drafting and factual review.",
             tools=_OPENAI_TOOLS,
         ),
         ModelSpec(
@@ -260,8 +252,11 @@ MODEL_COST_PER_1K_TOKENS: dict[str, tuple[float, float]] = {
     ClaudeModel.FABLE: (0.010, 0.050),
     OpenAIModel.LUNA: (0.001, 0.005),
     OpenAIModel.TERRA: (0.003, 0.015),
-    # Long-context Sol rates: a conservative bound for every shorter call.
-    OpenAIModel.SOL: (0.008, 0.030),
+    # Standard long-context API rates, used as conservative reservation bounds.
+    OpenAIModel.SOL: (0.004, 0.015),
+    OpenAIModel.TERRA: (0.002, 0.0075),
+    OpenAIModel.LEGACY_SOL: (0.008, 0.030),
+    OpenAIModel.LEGACY_TERRA: (0.003, 0.015),
     OpenAIModel.SPARK: (0.015, 0.075),
     OpenAIModel.GPT_5_5: (0.003, 0.015),
 }
@@ -300,9 +295,15 @@ def usage_cost_usd(model: str, usage: AIUsage) -> float:
     input_rate, output_rate = MODEL_COST_PER_1K_TOKENS.get(
         priced_model, MODEL_COST_PER_1K_TOKENS[ClaudeModel.SONNET]
     )
+    cache_read_multiplier = _CACHE_READ_MULTIPLIER
+    if priced_model in {OpenAIModel.SOL, OpenAIModel.TERRA}:
+        cache_read_multiplier = 0.05
+        if usage.billable_input_tokens <= 272_000:
+            input_rate /= 2
+            output_rate /= 1.5
     return (
         (usage.input_tokens / 1000) * input_rate
         + (usage.cache_creation_input_tokens / 1000) * input_rate * _CACHE_WRITE_MULTIPLIER
-        + (usage.cache_read_input_tokens / 1000) * input_rate * _CACHE_READ_MULTIPLIER
+        + (usage.cache_read_input_tokens / 1000) * input_rate * cache_read_multiplier
         + (usage.output_tokens / 1000) * output_rate
     )

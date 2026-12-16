@@ -1,17 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy, PencilLine } from "lucide-react";
+import { Check, Copy, Link2, PencilLine } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ClientReviewPanel } from "@/components/client-review-panel";
 import { EmailRevisionPanel } from "@/components/email-revision-panel";
 import { RecipientPreview } from "@/components/recipient-preview";
 import { SourceReviewDetails } from "@/components/source-review-details";
 import { cn } from "@/lib/utils";
 import { splitEmail } from "@/lib/email-parts";
+import { deliveryLabels, type DeliveryStatus } from "@/lib/product-progress";
 import type { ApiSchemas } from "@/lib/api-schema";
 import type { AssetType, GeneratedAsset } from "@/lib/types";
 
@@ -36,13 +38,17 @@ export function AssetCard({
   executionId,
   onAssetChange,
   recipientPreview = false,
+  deliveryStatus,
 }: {
   asset: GeneratedAsset;
   executionId?: string;
   onAssetChange?: (asset: GeneratedAsset) => void;
   recipientPreview?: boolean;
+  deliveryStatus?: DeliveryStatus;
 }) {
   const [adjusting, setAdjusting] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [revisionFeedback, setRevisionFeedback] = useState("");
   const [copied, setCopied] = useState<View | null>(null);
   const [view, setView] = useState<View>("text");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -76,10 +82,13 @@ export function AssetCard({
     declared_sender?: string;
     next_step_url?: string;
     next_step_limit?: string;
+    acquisition_argument?: { proof?: unknown[] };
   } | undefined;
+  const shareable = adjustable && (deliveryStatus === "ready" || deliveryStatus === "ready_with_suggestions")
+    && Boolean(brief?.acquisition_argument?.proof?.length);
 
   return (
-    <Card className="rise hover:ring-violet-400/25">
+    <Card id={`email-${asset.id}`} className="rise scroll-mt-24 hover:ring-violet-400/25">
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-1 items-start gap-3.5">
           {asset.position > 0 && (
@@ -94,6 +103,11 @@ export function AssetCard({
           <CardTitle className="text-base leading-snug">{asset.title}</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="secondary">{ASSET_LABELS[asset.asset_type] ?? asset.asset_type}</Badge>
+            {deliveryStatus && asset.asset_type === "email" && (
+              <Badge variant={deliveryStatus === "correction_required" ? "outline" : "secondary"}>
+                {deliveryLabels[deliveryStatus]}
+              </Badge>
+            )}
             {asset.asset_metadata?.affiliate_link_missing === true && <Badge variant="outline">Affiliate link missing</Badge>}
             {asset.asset_metadata?.acquisition_link_missing === true && <Badge variant="outline">CTA link missing</Badge>}
             {asset.asset_metadata?.sequence_review_pending === true && <Badge variant="secondary">{asset.asset_metadata?.checkpoint === true ? "Recovered draft · " : ""}Sequence review pending</Badge>}
@@ -112,13 +126,19 @@ export function AssetCard({
           </div>
         </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {shareable && (
+            <Button variant={sharing ? "secondary" : "outline"} size="sm" aria-expanded={sharing}
+              onClick={() => setSharing((open) => !open)}>
+              <Link2 aria-hidden="true" /> Share for review
+            </Button>
+          )}
           {adjustable && (
             <Button
               variant={adjusting ? "secondary" : "ghost"}
               size="sm"
               aria-expanded={adjusting}
-              onClick={() => setAdjusting((open) => !open)}
+              onClick={() => { setRevisionFeedback(""); setAdjusting((open) => !open); }}
             >
               <PencilLine aria-hidden="true" /> Adjust
             </Button>
@@ -159,6 +179,13 @@ export function AssetCard({
         </div>
       </CardHeader>
       <CardContent>
+        {shareable && sharing && executionId && (
+          <ClientReviewPanel executionId={executionId} asset={asset} onUseFeedback={(feedback) => {
+            setRevisionFeedback(feedback);
+            setAdjusting(true);
+            setSharing(false);
+          }} />
+        )}
         {recipientPreview && parts && (
           <div className="mb-4">
             <RecipientPreview key={asset.content} parts={parts} sender={brief?.declared_sender}
@@ -211,7 +238,8 @@ export function AssetCard({
           </details>
         )}
         {adjustable && adjusting && executionId && (
-          <EmailRevisionPanel executionId={executionId} asset={asset} onAssetChange={onAssetChange} />
+          <EmailRevisionPanel key={revisionFeedback} executionId={executionId} asset={asset}
+            onAssetChange={onAssetChange} initialInstruction={revisionFeedback} />
         )}
       </CardContent>
     </Card>

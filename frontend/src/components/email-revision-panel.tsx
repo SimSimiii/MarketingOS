@@ -51,16 +51,19 @@ export function EmailRevisionPanel({
   executionId,
   asset,
   onAssetChange,
+  initialInstruction = "",
 }: {
   executionId: string;
   asset: GeneratedAsset;
   onAssetChange?: (asset: GeneratedAsset) => void;
+  initialInstruction?: string;
 }) {
   const [history, setHistory] = useState<EmailRevisionHistory | null>(null);
-  const [instruction, setInstruction] = useState("");
+  const [instruction, setInstruction] = useState(initialInstruction);
   const [base, setBase] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const focusFeedback = useRef(Boolean(initialInstruction));
 
   const apply = useCallback((next: EmailRevisionHistory) => {
     setHistory(next);
@@ -90,6 +93,13 @@ export function EmailRevisionPanel({
   }, [executionId, asset.id]);
 
   const running = history?.revisions.some((row) => row.state === "running") ?? false;
+  useEffect(() => {
+    if (focusFeedback.current && field.current && !field.current.disabled) {
+      focusFeedback.current = false;
+      field.current.focus();
+    }
+  }, [history, running]);
+
   useEffect(() => {
     if (!running) return;
     return startVisiblePolling(load, POLL_MS);

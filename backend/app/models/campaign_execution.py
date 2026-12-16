@@ -1,10 +1,14 @@
 from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, Column
 from sqlmodel import Field, SQLModel
 
 from app.models.enums import ExecutionStatus
+
+DeliveryStatus = Literal["ready", "ready_with_suggestions", "correction_required"]
+_EDITORIAL_PREFIXES = ("Editorial note: ", "Editorial review requested: ")
 
 
 class CampaignExecution(SQLModel, table=True):
@@ -52,20 +56,50 @@ class CampaignExecution(SQLModel, table=True):
         report = result.get("report") or {}
         if report.get("delivered", 0) < report.get("promised", 0):
             reasons.append("Some requested deliverables are missing.")
+        elif report.get("contract_violations"):
+            reasons.append("Some deliverables do not match the request.")
         emails = report.get("emails") or []
         if any(email.get("clean") is False for email in emails):
             reasons.append("Some drafts retain unresolved automatic checks.")
-        elif any(email.get("unresolved") for email in emails):
-            reasons.append("Some drafts retain unresolved strategy or review findings.")
-        if any(
-            (email.get("read_reported") or report.get("reads_expected", True))
-            and (email.get("landed") is False or email.get("understood") is False)
-            for email in emails
+        elif any(
+            not isinstance(issue, str) or not issue.startswith(_EDITORIAL_PREFIXES)
+            for email in emails for issue in email.get("unresolved") or []
         ):
-            reasons.append("Some drafts still need editorial review.")
-        if result.get("run_status") in {"degraded", "budget_exhausted", "cancelled", "failed"} and not reasons:
+            reasons.append("Some drafts retain unresolved strategy or review findings.")
+        if (result.get("run_status") in {"degraded", "budget_exhausted", "cancelled", "failed"}
+                and not reasons and not self.has_editorial_suggestions):
             reasons.append("The run finished with unresolved review requirements.")
         return reasons
+
+    @property
+    def has_editorial_suggestions(self) -> bool:
+        report = (self.result or {}).get("report") or {}
+        return any(
+            any(isinstance(issue, str) and issue.startswith(_EDITORIAL_PREFIXES) for issue in email.get("unresolved") or [])
+            or (email.get("read_reported", report.get("reads_expected", True))
+                and (email.get("landed") is False or email.get("understood") is False))
+            for email in report.get("emails") or []
+        )
+
+    @property
+    def delivery_status(self) -> DeliveryStatus | None:
+        if self.status != ExecutionStatus.COMPLETED:
+            return None
+        if self.needs_review:
+            return "correction_required"
+        return "ready_with_suggestions" if self.has_editorial_suggestions else "ready"
+
+    @property
+    def quota_resume_message(self) -> str | None:
+        if self.status in {ExecutionStatus.COMPLETED, ExecutionStatus.FAILED}:
+            return ((self.result or {}).get("_quota_checkpoint") or {}).get("message")
+        return None
+
+    @property
+    def quota_resume_role(self) -> str | None:
+        if self.quota_resume_message:
+            return (self.result or {})["_quota_checkpoint"].get("role")
+        return None
 
     @property
     def outcome_status(self) -> str:

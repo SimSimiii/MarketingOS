@@ -23,7 +23,11 @@ from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
 from app.ai.model_router import ModelTier
-from app.ingestion.loaders.html_extract import is_entry_product_page, product_page_slug
+from app.ingestion.loaders.html_extract import (
+    is_entry_product_page,
+    is_service_conditions_page,
+    product_page_slug,
+)
 from app.ingestion.loaders.public_content import content_issues
 from app.knowledge.artifacts import (
     AudienceModel,
@@ -676,11 +680,13 @@ def _compact_priority(document: Document) -> int:
         return 1
     if is_entry_product_page(document.source):
         return 2
-    return 3 if product_page_slug(document.source) else 4
+    if is_service_conditions_page(document.source):
+        return 3
+    return 4 if product_page_slug(document.source) else 5
 
 
-def _retail_readings(documents: list[Document], budget: int, total: int) -> _ReadingPlan:
-    """Give each linked offer a turn within the existing compact call budget."""
+def _compact_page_readings(documents: list[Document], budget: int, total: int) -> _ReadingPlan:
+    """Give the offer and its conditions room in the compact call budget."""
     # A full-size first slice can contain only navigation and still crowd out
     # all other offers. Start product slices at the main heading when present.
     # Keep contiguous text so ordinary quote validation still applies.
@@ -688,7 +694,7 @@ def _retail_readings(documents: list[Document], budget: int, total: int) -> _Rea
     readings: list[_Reading] = []
     for document in documents:
         start = 0
-        if product_page_slug(document.source):
+        if product_page_slug(document.source) or is_service_conditions_page(document.source):
             heading = re.search(r"^# [^\n]+", document.content, re.MULTILINE)
             if heading:
                 start = heading.start()
@@ -737,8 +743,9 @@ def _readings(corpus: SourceCorpus, budget: int, total: int, *, balanced: bool =
     documents = list(corpus.documents)
     if balanced:
         documents.sort(key=_compact_priority)
-        if sum(bool(product_page_slug(document.source)) for document in documents) >= 2:
-            return _retail_readings(documents, budget, total)
+        if (any(is_service_conditions_page(document.source) for document in documents)
+                or sum(bool(product_page_slug(document.source)) for document in documents) >= 2):
+            return _compact_page_readings(documents, budget, total)
     candidates = []
     share = _EVIDENCE_DOCUMENT_CHARS if len(documents) > 1 else total
     for document in documents:

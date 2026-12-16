@@ -72,6 +72,21 @@ def test_pricing_priority_does_not_confuse_planner_products_with_billing():
 
 
 @pytest.mark.asyncio
+async def test_brand_crawl_keeps_service_faq_and_pricing_with_a_focused_page_budget():
+    site = "https://example.com"
+    faq = "/shoe-repair-frequently-asked-questions.html"
+    links = [faq, "/pricing", "/guides/western-boots", "/customers/western-boots", "/help/general"]
+    pages = {f"{site}{link}": FILLER for link in links}
+    pages[f"{site}/"] = FILLER + "".join(f'<a href="{link}">{link}</a>' for link in links)
+    async with client(pages) as http:
+        documents = await SiteCrawler(http, max_pages=5, preserve_overview=True).crawl(
+            f"{site}/", focus="western boots",
+        )
+    assert len(documents) == 5
+    assert {f"{site}{faq}", f"{site}/pricing", f"{site}/guides/western-boots"} <= {doc.source for doc in documents}
+
+
+@pytest.mark.asyncio
 async def test_small_budget_includes_linked_catalogues_before_repeated_skus():
     links = ''.join(f'<a href="/products/variant-{i}">Variant</a>' for i in range(20))
     pages = {"https://example.com/": FILLER + links + '<a href="/collections/backpacks">Backpacks</a>'}

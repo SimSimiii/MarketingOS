@@ -47,6 +47,7 @@ that has already been measured twice.
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import reduce
 
@@ -62,14 +63,14 @@ from app.marketing.exceptions import CraftError
 from app.marketing.gates import GateIssue, GateReport, mechanical_gate
 from app.marketing.grounding import ClaimReviewer, FactualRepair, factual_repair
 from app.marketing.observer import RunObserver
-from app.marketing.reader import BlindReader, PanelRead
+from app.marketing.reader import BlindReader, BuyerEditField, BuyerReview, PanelRead
 from app.marketing.request import CampaignRequest
 from app.marketing.subject_lines import SubjectBakeOff
 from app.marketing.substantiation import Substantiation
 from app.marketing.substantiation import assess as assess_substantiation
 from app.marketing.tournament import Duel, PreferenceJudge
 from app.marketing.writer import EmailWriter
-from app.runtime.exceptions import ProviderError
+from app.runtime.exceptions import OutputValidationError, ProviderError
 
 logger = logging.getLogger("marketingos.marketing")
 
@@ -437,6 +438,9 @@ class EmailOutcome:
     unresolved_failure_mode: str = ""
     #: A safe draft survived an interrupted paid review. This is not approval.
     interruption: str = ""
+    buyer_review: BuyerReview | None = None
+    buyer_review_note: str = ""
+    buyer_review_interrupted: bool = False
 
     @property
     def best(self) -> EmailVersion:
@@ -485,11 +489,13 @@ class CraftLoop:
         observer: RunObserver | None = None,
         cancel_token: CancellationToken | None = None,
         read_cold: bool = True,
+        buyer_review_available: Callable[[], bool] | None = None,
     ) -> None:
         self._writer = writer
         self._claim_reviewer = ClaimReviewer(writer._session)
         self._reader = reader
         self._read_cold = read_cold
+        self._buyer_review_available = buyer_review_available
         self._critic = critic
         self._artifacts = artifacts
         self._evidence = evidence
@@ -633,12 +639,102 @@ class CraftLoop:
                 outcome.champion_attempt = reduce(better_of, safe).attempt
             outcome.interruption = str(exc.details.get("user_message") or exc)
             self._observer.on_role_failed(str(exc.details.get("role", "craft")), str(exc))
+        if self._buyer_review_available and not outcome.interruption and outcome.best.gates.passed:
+            await self._review_for_purchase(outcome, campaign, request, previous)
         if self._critic is not None:
             for version in outcome.versions:
                 version.critic_skipped = version.critique is None
         if not outcome.best.gates.blocking:
             self._observer.on_email_accepted(brief.position, outcome.best)
         return outcome
+
+    async def _review_for_purchase(
+        self, outcome: EmailOutcome, campaign: CampaignBrief, request: CampaignRequest, previous: list[Email],
+    ) -> None:
+        """One advisory read and, if the rewrite is unused, one targeted comparison."""
+        available = self._buyer_review_available
+        if available is None or not available():
+            return
+        champion = outcome.best
+        outcome.champion_attempt = champion.attempt
+        brief = outcome.selected_brief
+        audience = brief.target_audience or campaign.reader_segment or campaign.reader
+        existing_ask = champion.email.call_to_action.strip().casefold()
+        sender_directions = f"{request.request}\n{brief.steering.render()}".casefold()
+        can_edit_reply = bool(
+            brief.destination_kind == "reply" and not brief.next_step_url and not request.cta_url
+            and existing_ask and existing_ask not in sender_directions
+        )
+
+        async def read(email: Email, *, concern: str = "") -> BuyerReview:
+            compare = bool(concern)
+            self._observer.on_role_started(
+                "blind_reader", f"Email {brief.position} · " + ("comparing a targeted edit" if compare else "buyer review"),
+            )
+            result = await self._reader.review_purchase(
+                email, audience=audience, can_edit_reply=can_edit_reply,
+                original=champion.email if compare else None,
+                concern=concern,
+            )
+            self._observer.on_role_finished("blind_reader", result.finding, {"buyer_review": result.model_dump()})
+            return result
+
+        try:
+            review = outcome.buyer_review = await read(champion.email)
+            if review.route == "keep":
+                return
+            action = "Revisit the brief" if review.route in ("brief", "reframe") else "Copy suggestion"
+            outcome.buyer_review_note = f"Buyer review. {action}. {review.finding} {review.suggestion}"
+            if len(outcome.versions) > self._max_revisions or not available():
+                return
+            fields: tuple[BuyerEditField, ...]
+            if review.route == "reframe":
+                fields = ("subject", "preview_text", "headline", "body")
+                direction = "Reframe the copy around the buyer's decision using the same argument."
+            elif review.field and (review.field != "call_to_action" or can_edit_reply):
+                fields = (review.field,)
+                direction = f"Revise only {review.field}."
+            else:
+                return
+            ask_constraint = (
+                "Keep one question serving the same reply intent. Follow the user's exact wording if supplied. "
+                "Do not add a link, second ask or unsupported follow-up."
+                if fields == ("call_to_action",) else "Keep the original call to action."
+            )
+            attempt = len(outcome.versions) + 1
+            draft = await self._revise(
+                champion, outcome.brief, campaign, request, previous, attempt,
+                critique_notes=(
+                    f"Targeted buyer edit. {direction} {review.finding} {review.suggestion} "
+                    "Preserve the audience, sender, offer, buying argument, proofs and buying conditions. "
+                    + ask_constraint
+                ),
+                target_fields=fields,
+            )
+            if draft == champion.email or not available():
+                return
+            candidate = await self._judge_draft(draft, outcome.brief, attempt, previous, idea=champion.idea)
+            outcome.versions.append(candidate)
+            if candidate.gates.blocking or candidate.missing_essential_proof or not available():
+                return
+            comparison = await read(candidate.email, concern=review.finding)
+            if comparison.route == "keep":
+                outcome.champion_attempt = attempt
+                outcome.buyer_review = comparison
+                outcome.buyer_review_note = ""
+        except (OutputValidationError, ProviderError, CraftError) as exc:
+            outcome.buyer_review_note = outcome.buyer_review_note or "Buyer review unavailable. The source-reviewed draft was kept."
+            outcome.buyer_review_interrupted = isinstance(exc, ProviderError)
+            # Raw CLI output belongs in the server logs. The run trace keeps
+            # the typed cause and phase alongside its model-call event.
+            role = str(exc.details.get("role") or "blind_reader")
+            cause = str(exc.details.get("cause") or type(exc).__name__)
+            quota = self._writer._session.quota_role == role
+            logger.warning("Buyer edit interrupted in %s (%s, quota=%s): %s", role, cause, quota, exc)
+            self._observer.on_role_failed(
+                role,
+                f"Buyer review interrupted ({'subscription quota' if quota else cause}). Kept the source-reviewed draft.",
+            )
 
     async def _review_claims(
         self, draft: Email, brief: EmailBrief, report: GateReport, repair: FactualRepair | None = None,
@@ -1262,6 +1358,7 @@ class CraftLoop:
         critique_notes: str,
         history: str = "",
         repair: FactualRepair | None = None,
+        target_fields: tuple[BuyerEditField, ...] = (),
     ) -> Email:
         self._observer.on_role_started(
             "email_writer",
@@ -1269,22 +1366,27 @@ class CraftLoop:
             {"position": brief.position, "attempt": attempt},
         )
         active_brief = _brief_for_idea(brief, version.idea)
-        draft = await self._writer.revise(
-            draft=version.email,
-            brief=active_brief,
-            campaign=campaign,
-            request=request,
-            artifacts=self._artifacts,
-            previous=previous,
-            gates=version.gates,
-            read=version.read,
-            critique_notes="\n\n".join(filter(None, (
-                critique_notes, self._selected_review_facts(version.critique, active_brief),
-                self._review_sources(version.read, active_brief),
-            ))),
-            history=history,
-            repair=repair,
-        )
+        if target_fields == ("call_to_action",):
+            draft = await self._writer.revise_reply(version.email, active_brief, request, critique_notes)
+        else:
+            draft = await self._writer.revise(
+                draft=version.email,
+                brief=active_brief,
+                campaign=campaign,
+                request=request,
+                artifacts=self._artifacts,
+                previous=previous,
+                gates=version.gates,
+                read=version.read,
+                critique_notes="\n\n".join(filter(None, (
+                    critique_notes, self._selected_review_facts(version.critique, active_brief),
+                    self._review_sources(version.read, active_brief),
+                ))),
+                history=history,
+                repair=repair,
+            )
+        if target_fields:
+            draft = version.email.model_copy(update={field: getattr(draft, field) for field in target_fields})
         self._observer.on_draft(brief.position, attempt, draft)
         self._observer.on_role_finished(
             "email_writer", f'Rewrote as "{draft.subject}"', {"subject": draft.subject}

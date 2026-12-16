@@ -2,6 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.ai.models import OpenAIModel
 from app.marketing.gates import DEFAULT_MERGE_FIELDS
 
 PolicyPreset = Literal["fast", "balanced", "maximum"]
@@ -104,15 +105,8 @@ class ExecutionPolicy(BaseModel):
     model_overrides: dict[str, str] = Field(default_factory=dict)
 
 
-#: The first measured cross-provider validation that cleared the sellable-result
-#: bar used this model: a two-email French support sequence scored 87/100 after
-#: source and browser review. Until another default model clears the same bar,
-#: every campaign preset uses the validated model and trades speed for review
-#: depth through the policy shape below. This costs more per call than the old
-#: fast/balanced routing, but avoids selling a cheaper default whose delivered
-#: quality has not met the product bar.
-_SELLABLE_DEFAULT_MODEL = "gpt-5.6-sol"
-_SELLABLE_MODEL_OVERRIDE = {"*": _SELLABLE_DEFAULT_MODEL}
+#: All presets use the current Sol model and vary the depth of review.
+_CAMPAIGN_MODEL_OVERRIDE = {"*": OpenAIModel.SOL.value}
 
 PRESETS: dict[PolicyPreset, ExecutionPolicy] = {
     "fast": ExecutionPolicy(
@@ -128,7 +122,7 @@ PRESETS: dict[PolicyPreset, ExecutionPolicy] = {
         max_total_tokens=400_000,
         max_crawl_pages=5,
         require_proof=False,
-        model_overrides=_SELLABLE_MODEL_OVERRIDE.copy(),
+        model_overrides=_CAMPAIGN_MODEL_OVERRIDE.copy(),
     ),
     # Rebalanced after a measured run in which a third of the budget bought
     # refinement that moved nothing: a critique whose edits were discarded, a
@@ -136,7 +130,7 @@ PRESETS: dict[PolicyPreset, ExecutionPolicy] = {
     # moved to the two places the same run showed were starved - how many
     # different arguments get written, and whether the instrument comparing
     # them can tell them apart.
-    "balanced": ExecutionPolicy(model_overrides=_SELLABLE_MODEL_OVERRIDE.copy()),
+    "balanced": ExecutionPolicy(model_overrides=_CAMPAIGN_MODEL_OVERRIDE.copy()),
     "maximum": ExecutionPolicy(
         max_revisions=3,
         # Two candidates are two complete propositions. Extra openings on the
@@ -152,7 +146,7 @@ PRESETS: dict[PolicyPreset, ExecutionPolicy] = {
         max_duration_seconds=2_400,
         max_total_tokens=4_000_000,
         max_crawl_pages=20,
-        model_overrides=_SELLABLE_MODEL_OVERRIDE.copy(),
+        model_overrides=_CAMPAIGN_MODEL_OVERRIDE.copy(),
     ),
 }
 
