@@ -708,6 +708,9 @@ Resources:
           - Name: PLATFORM_PASSWORD_PEPPER
             Type: PARAMETER_STORE
             Value: !Sub '/marketingos/${Environment}/password-pepper'
+          - Name: PLATFORM_APP_URL
+            Type: PLAINTEXT
+            Value: !Ref ConsoleAppUrl
           # JWT_SECRET is deliberately NOT here. The buildspec's cross-check
           # (`ADMIN_JWT_SECRET must not equal JWT_SECRET`) only fires when
           # JWT_SECRET is set, and giving this project the platform's signing

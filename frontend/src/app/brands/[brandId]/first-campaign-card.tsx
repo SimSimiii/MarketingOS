@@ -11,21 +11,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
 import type { ApiSchemas } from "@/lib/api-schema";
+import { DEFAULT_FIRST_CAMPAIGN_OBJECTIVE } from "@/lib/first-campaign";
 import { refreshPage } from "@/lib/page-data";
-import { firstCampaignProgress, problemText, progressText } from "@/lib/product-progress";
 import { startVisiblePolling } from "@/lib/visible-polling";
 import type { MarketJob } from "@/lib/types";
 
-const defaultObjective = "Introduce our product to a prospective customer with one documented next step toward buying.";
-
-const stepLabels = {
-  pending: { text: "Pending", color: "text-muted-foreground" },
-  running: { text: "In progress", color: "text-violet-300" },
-  ready: { text: "Done", color: "text-emerald-300" },
-  reused: { text: "Reused", color: "text-emerald-300" },
-  needs_input: { text: "Needs review", color: "text-amber-300" },
-  stopped: { text: "Interrupted", color: "text-amber-300" },
-};
+import { FirstCampaignArgumentStep } from "./first-campaign-argument-step";
+import { FirstCampaignAudienceReview } from "./first-campaign-audience-review";
+import { FirstCampaignOfferReview } from "./first-campaign-offer-review";
+import { FirstCampaignProgress } from "./first-campaign-progress";
 
 export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaigns, defaults }: {
   brandId: string;
@@ -36,31 +30,30 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
 }) {
   const [job, setJob] = useState(initialJob);
   const [directions, setDirections] = useState<string | null>(initialJob?.campaign_id || !initialJob?.objective
-    ? null : initialJob.objective === defaultObjective ? "" : initialJob.objective);
-  const [sender, setSender] = useState<string | null>(null);
+    ? null : initialJob.objective === DEFAULT_FIRST_CAMPAIGN_OBJECTIVE ? "" : initialJob.objective);
+  const [sender, setSender] = useState<string | null>(initialJob?.sender_name ?? null);
   const [another, setAnother] = useState(false);
   const [offerPage, setOfferPage] = useState("");
+  const [resumePage, setResumePage] = useState<string | null>(null);
+  const [editBrief, setEditBrief] = useState(false);
   const [starting, setStarting] = useState(false);
   const [connectionLost, setConnectionLost] = useState(false);
   const running = job?.state === "running";
+  const offerReview = !running ? job?.offer_review : null;
+  const audienceReview = !running ? job?.audience_review : null;
+  const preparedCampaign = !running && !offerReview && !audienceReview && job?.review_offer_first ? job.campaign_id : null;
   const objective = directions ?? defaults?.directions ?? "";
   const senderName = sender ?? defaults?.sender_name ?? "";
   const isFollowUp = Boolean(productUrl && (hasCampaigns || job?.campaign_id));
-  const steps = job?.preparation_steps ? firstCampaignProgress(job) : null;
-  const activeSteps = steps?.filter(({ state }) => state === "running").map(({ label }) => label);
+  const canResume = Boolean(job && !running && !offerReview && !audienceReview && !job.campaign_id && job.objective);
   const audienceLink = `/brands/${brandId}/market?tab=audience${job?.audience ? `&audience=${encodeURIComponent(job.audience)}` : ""}`;
-  const quotaLimited = /(?:rate limit|session limit)/i.test(job?.error ?? "");
-  const quotaReset = job?.error.match(/\bresets\s+(\d{1,2}:\d{2}\s*(?:am|pm)?(?:\s*\([\w/-]+\))?)/i)?.[1].trim();
-  const statusText = quotaLimited
-    ? `The model subscription reached its limit. ${quotaReset ? `Try again after ${quotaReset}.` : "Try again after the quota resets."} Saved preparation can be reused.`
-    : job?.error ? problemText(job.error) : progressText(job?.summary || job?.message);
 
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
     const stopPolling = startVisiblePolling(async () => {
       try {
-        const next = await api.getMarketJob(brandId);
+        const next = await api.getMarketJob(brandId, "first_campaign");
         if (cancelled) return;
         setConnectionLost(false);
         if (next?.kind !== "first_campaign") {
@@ -89,18 +82,77 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
 
   async function prepare(event: React.FormEvent) {
     event.preventDefault();
-    const brief = objective.trim() || defaultObjective;
+    const brief = objective.trim() || DEFAULT_FIRST_CAMPAIGN_OBJECTIVE;
     if (starting || running) return;
     setStarting(true);
     try {
       setJob(await api.prepareFirstCampaign(brandId, {
-        objective: brief.length < 10 ? `${defaultObjective} ${brief}` : brief,
+        objective: brief.length < 10 ? `${DEFAULT_FIRST_CAMPAIGN_OBJECTIVE} ${brief}` : brief,
         offer_page_url: productUrl ? null : offerPage.trim() || null,
         sender_name: senderName.trim(),
+        review_offer_first: job?.review_offer_first ?? (!hasCampaigns && !productUrl),
       }));
       setAnother(false);
+      setEditBrief(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not start preparation.");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function resumePreparation(event: React.FormEvent) {
+    event.preventDefault();
+    if (!job || starting || running) return;
+    setStarting(true);
+    try {
+      const next = await api.prepareFirstCampaign(brandId, {
+        objective: job.objective || DEFAULT_FIRST_CAMPAIGN_OBJECTIVE,
+        resume_preparation: true,
+        ...(resumePage !== null && !productUrl ? { offer_page_url: resumePage.trim() || null } : {}),
+      });
+      setJob(next);
+      setResumePage(null);
+      setEditBrief(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not resume preparation.");
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function continueOffer(focus: string, page: string) {
+    if (!offerReview || !job || starting) return;
+    setStarting(true);
+    try {
+      setJob(await api.prepareFirstCampaign(brandId, {
+        objective: job.objective || DEFAULT_FIRST_CAMPAIGN_OBJECTIVE,
+        confirmed_offer: offerReview.fingerprint,
+        offer_focus: focus,
+        offer_page_url: page || null,
+      }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not continue to audience research.");
+      const current = await api.getMarketJob(brandId, "first_campaign").catch(() => null);
+      if (current?.kind === "first_campaign") setJob(current);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function continueAudience(selection: { selected_audience: string } | { custom_audience: ApiSchemas["UserAudienceRequest"] } | { revisit_offer: true }) {
+    if (!audienceReview || !job || starting) return;
+    setStarting(true);
+    try {
+      setJob(await api.prepareFirstCampaign(brandId, {
+        objective: job.objective || DEFAULT_FIRST_CAMPAIGN_OBJECTIVE,
+        confirmed_audience_review: audienceReview.fingerprint,
+        ...selection,
+      }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not continue with this audience.");
+      const current = await api.getMarketJob(brandId, "first_campaign").catch(() => null);
+      if (current?.kind === "first_campaign") setJob(current);
     } finally {
       setStarting(false);
     }
@@ -110,29 +162,30 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
     <Card>
       <CardHeader><CardTitle>{isFollowUp ? "Prepare another email" : productUrl ? "Prepare a product campaign" : "Prepare a first campaign"}</CardTitle></CardHeader>
       <CardContent className="space-y-4 text-sm">
-        {job && (
-          <div role="status" className="space-y-2">
-            <p className="font-medium">{job.campaign_id ? "Your brief is ready to review" : running ? "Preparing your email brief" : job.state === "failed" ? "Preparation stopped" : "No brief ready for this objective"}</p>
-            {Boolean(activeSteps?.length) && <p className="sr-only">In progress: {activeSteps?.join(". ")}</p>}
-            {job.audience && <p>{running && (job.audience_attempt ?? 0) > 1 ? "Checking another audience: " : ""}{job.audience}</p>}
-            <p className="text-muted-foreground">{statusText}</p>
-            {connectionLost && <p className="text-muted-foreground">Reconnecting. The checklist shows the last update.</p>}
-          </div>
+        {offerReview && (
+          <>
+          {job?.selected_audience && <p className="text-muted-foreground">Saved audience choice: {job.selected_audience}. Confirm the updated offer to continue.</p>}
+          <FirstCampaignOfferReview
+            key={offerReview.fingerprint}
+            review={offerReview}
+            focus={job?.offer_focus ?? ""}
+            busy={starting}
+            onContinue={continueOffer}
+          />
+          </>
         )}
-        {steps && (
-          <ol aria-label="Preparation steps" className="divide-y rounded-lg border px-3">
-            {steps.map(({ id, label, state }) => (
-              <li key={id} className="flex items-start justify-between gap-3 py-2">
-                <span>{label}</span>
-                <span className={`shrink-0 text-xs ${stepLabels[state].color}`}>{stepLabels[state].text}</span>
-              </li>
-            ))}
-          </ol>
+        {audienceReview && (
+          <FirstCampaignAudienceReview key={audienceReview.fingerprint} review={audienceReview}
+            summary={job?.summary} busy={starting} onSelect={continueAudience} />
         )}
-        {running && (
-          <p className="text-muted-foreground">Preparation continues in the background. Return to this brand’s Overview to see progress or review the brief when it’s ready.</p>
+        {preparedCampaign && (
+          <FirstCampaignArgumentStep key={preparedCampaign} campaignId={preparedCampaign} brandId={brandId}
+            expectedAudience={job?.selected_audience || job?.audience || ""} />
         )}
-        {job?.campaign_id && (
+        {job && !offerReview && !audienceReview && !preparedCampaign && (
+          <FirstCampaignProgress job={job} connectionLost={connectionLost} />
+        )}
+        {job?.campaign_id && !preparedCampaign && (
           <div className="flex flex-wrap gap-2">
             <Link href={`/campaigns/${job.campaign_id}`} className={buttonVariants({ size: "sm" })}>Review and generate email</Link>
             <Link href={audienceLink} className={buttonVariants({ size: "sm", variant: "outline" })}>Check the sources</Link>
@@ -145,7 +198,25 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
             )}
           </div>
         )}
-        {!running && (!job?.campaign_id || another) && (
+        {canResume && job && !editBrief && (
+          <form onSubmit={resumePreparation} className="space-y-3">
+            <p className="text-muted-foreground">Resume the saved preparation with the same brief and audience selection. Add a supporting page if the offer needs more evidence.</p>
+            {!productUrl && (
+              <div className="space-y-2">
+                <Label htmlFor="resume-offer-page">Supporting page (optional)</Label>
+                <Input id="resume-offer-page" type="url" pattern="https?://.+" maxLength={2083}
+                  value={resumePage ?? job.offer_page_url ?? ""}
+                  disabled={starting} onChange={(event) => setResumePage(event.target.value)}
+                  placeholder="https://your-site.com/products/your-offer" />
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={starting}>{starting ? "Resuming…" : "Resume preparation"}</Button>
+              <Button type="button" variant="outline" disabled={starting} onClick={() => setEditBrief(true)}>Change brief</Button>
+            </div>
+          </form>
+        )}
+        {!running && !offerReview && !audienceReview && (!job?.campaign_id || another) && (!canResume || editBrief) && (
           <form onSubmit={prepare} className="space-y-3">
             <p className="text-muted-foreground">
               {productUrl ? (isFollowUp ? "Describe what changes for this email. We can reuse this product’s saved sources and current research."
@@ -166,7 +237,7 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
               id="first-campaign-objective"
               value={objective}
               onChange={(event) => setDirections(event.target.value)}
-              placeholder={defaultObjective}
+              placeholder={DEFAULT_FIRST_CAMPAIGN_OBJECTIVE}
               maxLength={2000}
             />
             <div className="space-y-1.5">
@@ -176,8 +247,9 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={starting}>
-                {starting ? "Starting…" : isFollowUp ? "Prepare another email" : job ? (offerPage.trim() ? "Add page and continue" : "Resume preparation") : "Prepare campaign"}
+                {starting ? "Starting…" : isFollowUp ? "Prepare another email" : editBrief ? "Prepare updated brief" : job ? "Continue preparation" : "Prepare campaign"}
               </Button>
+              {editBrief && <Button type="button" variant="outline" onClick={() => setEditBrief(false)}>Cancel</Button>}
               {job && (
                 <Link href={audienceLink} className={buttonVariants({ variant: "outline" })}>
                   Review audiences

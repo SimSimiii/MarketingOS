@@ -12,7 +12,9 @@ from uuid import UUID
 from sqlalchemy import update
 from sqlmodel import Session, col, or_
 
+from app.auth.beta import access_error
 from app.core.config import get_settings
+from app.models.beta_invitation import BetaInvitation
 from app.models.brand import Brand
 from app.models.enums import UserStatus
 from app.models.user import User
@@ -22,6 +24,35 @@ class WorkLimitError(RuntimeError):
     def __init__(self, message: str, status_code: int = 429):
         super().__init__(message)
         self.status_code = status_code
+
+
+def require_account_access(db: Session, user: User, now: datetime) -> bool:
+    if user.status == UserStatus.SUSPENDED:
+        raise WorkLimitError("Account unavailable.", 403)
+    invitation = db.get(BetaInvitation, user.id)
+    if error := access_error(invitation, now):
+        raise WorkLimitError(error, 403)
+    return invitation is not None
+
+
+def charge_account_job(db: Session, user: User, now: datetime, *, resume: bool = False) -> None:
+    """The caller holds the account row lock for distributed admissions."""
+    beta = require_account_access(db, user, now)
+    period = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if not beta and (user.quota_reset_at is None or user.quota_reset_at.replace(tzinfo=UTC) < period):
+        user.runs_used, user.quota_reset_at = 0, period
+    if not resume:
+        if (beta or user.monthly_run_quota) and user.runs_used >= user.monthly_run_quota:
+            raise WorkLimitError("Private beta job allowance reached." if beta else "Monthly job quota reached.")
+        user.runs_used += 1
+    db.add(user)
+
+
+def refund_account_job(db: Session, user: User | None, period: datetime) -> None:
+    if user and (db.get(BetaInvitation, user.id) is not None
+                 or (user.quota_reset_at and user.quota_reset_at.replace(tzinfo=UTC) == period)):
+        user.runs_used = max(0, user.runs_used - 1)
+        db.add(user)
 
 
 _lock = threading.RLock()
@@ -71,19 +102,28 @@ class Reservation:
             if _active.get(owner, 0) >= settings.max_jobs_per_account:
                 raise WorkLimitError("Your account already has the maximum number of running jobs.")
             self.resumed = resume
-            if owner is not None and not resume:
+            self.beta = False
+            if owner is not None:
                 with Session(engine) as db:
-                    db.execute(update(User).where(User.id == owner, or_(
-                        col(User.quota_reset_at).is_(None), User.quota_reset_at < self.period,
-                    )).values(runs_used=0, quota_reset_at=self.period))
-                    result = db.execute(update(User).where(
-                        User.id == owner, User.status != UserStatus.SUSPENDED,
-                        or_(User.monthly_run_quota == 0, User.runs_used < User.monthly_run_quota),
-                    ).values(runs_used=User.runs_used + 1))
-                    if result.rowcount != 1:
-                        db.rollback()
-                        raise WorkLimitError("Monthly job quota reached or account unavailable.")
-                    db.commit()
+                    user = db.get(User, owner)
+                    if user is None:
+                        raise WorkLimitError("Account unavailable.", 403)
+                    self.beta = require_account_access(db, user, datetime.now(UTC))
+                    if not resume:
+                        if not self.beta:
+                            db.execute(update(User).where(User.id == owner, or_(
+                                col(User.quota_reset_at).is_(None), User.quota_reset_at < self.period,
+                            )).values(runs_used=0, quota_reset_at=self.period).execution_options(synchronize_session=False))
+                        available = (User.runs_used < User.monthly_run_quota if self.beta else
+                                     or_(User.monthly_run_quota == 0, User.runs_used < User.monthly_run_quota))
+                        result = db.execute(update(User).where(
+                            User.id == owner, User.status != UserStatus.SUSPENDED, available,
+                        ).values(runs_used=User.runs_used + 1).execution_options(synchronize_session=False))
+                        if result.rowcount != 1:
+                            db.rollback()
+                            raise WorkLimitError("Private beta job allowance reached." if self.beta else
+                                                 "Monthly job quota reached or account unavailable.")
+                        db.commit()
             _active[owner] = _active.get(owner, 0) + 1
 
     def attempt(self):
@@ -104,7 +144,8 @@ class Reservation:
                 if not self.started and self.owner is not None and not self.resumed:
                     with Session(self.engine) as db:
                         db.execute(update(User).where(
-                            User.id == self.owner, User.quota_reset_at == self.period, User.runs_used > 0,
+                            User.id == self.owner, User.runs_used > 0,
+                            True if self.beta else User.quota_reset_at == self.period,
                         ).values(runs_used=User.runs_used - 1))
                         db.commit()
             finally:

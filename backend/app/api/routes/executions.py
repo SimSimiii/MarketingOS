@@ -8,12 +8,15 @@ from sqlmodel import Session
 
 from app.api.deps import AIProviderDep, CampaignServiceDep, SessionDep
 from app.api.public_output import public_output
+from app.auth.dependencies import CurrentUserDep
 from app.core.config import get_settings
 from app.marketing.revision import MAX_REVISIONS_PER_EMAIL
 from app.models.campaign_execution import CampaignExecution
 from app.models.enums import LogLevel
 from app.models.generated_asset import GeneratedAsset
 from app.orchestration.live_broker import CLOSE, broker
+from app.schemas.beta_export import BetaExportCreate
+from app.schemas.beta_feedback import BetaFeedbackPrompt, BetaFeedbackRead, BetaFeedbackSubmit
 from app.schemas.campaign import (
     AgentExecutionRead,
     CampaignExecutionDetail,
@@ -27,7 +30,7 @@ from app.schemas.campaign import (
 )
 from app.schemas.email_client_review import ClientReviewLink
 from app.schemas.execution_log import ExecutionLogRead, ExecutionTimeline
-from app.services import client_review
+from app.services import beta_exports, beta_feedback, campaign_delivery, client_review
 from app.services import revision_service as revisions
 from app.services.campaign_service import (
     CampaignService,
@@ -87,20 +90,54 @@ def get_execution_status(
 
 
 @router.get("/{execution_id}/result", response_model=CampaignResultRead)
-def get_execution_result(execution_id: UUID, service: CampaignServiceDep) -> CampaignResultRead:
+def get_execution_result(execution_id: UUID, service: CampaignServiceDep, session: SessionDep) -> CampaignResultRead:
     execution = service.get_execution(execution_id)
     if execution is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Execution not found")
+    assets = _assets(service, execution_id)
     return CampaignResultRead(
         **CampaignResultRead.model_validate(execution).model_dump(
-            exclude={"agent_executions", "assets", "result"}
+            exclude={"agent_executions", "assets", "result", "commercial_sources"}
         ),
         agent_executions=[
             AgentExecutionRead.model_validate(a) for a in service.get_agent_executions(execution_id)
         ],
-        assets=_assets(service, execution_id),
+        assets=assets,
         result=public_output(execution.result),
+        commercial_sources=campaign_delivery.commercial_sources(
+            session, service.get_campaign(execution.campaign_id), execution, assets,
+        ),
     )
+
+
+@router.get("/{execution_id}/beta-feedback", response_model=BetaFeedbackPrompt | None)
+def get_beta_feedback(
+    execution_id: UUID, service: CampaignServiceDep, session: SessionDep, user: CurrentUserDep,
+) -> BetaFeedbackPrompt | None:
+    if service.get_execution(execution_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Execution not found")
+    return beta_feedback.prompt(session, user.id, execution_id)
+
+
+@router.post("/{execution_id}/beta-feedback", response_model=BetaFeedbackRead)
+def submit_beta_feedback(
+    execution_id: UUID, data: BetaFeedbackSubmit, service: CampaignServiceDep,
+    session: SessionDep, user: CurrentUserDep,
+) -> BetaFeedbackRead:
+    if service.get_execution(execution_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Execution not found")
+    try:
+        return beta_feedback.submit(session, user.id, execution_id, data)
+    except beta_feedback.FeedbackUnavailableError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.post("/{execution_id}/beta-exports", status_code=status.HTTP_204_NO_CONTENT)
+def record_beta_export(execution_id: UUID, data: BetaExportCreate, session: SessionDep, user: CurrentUserDep) -> None:
+    try:
+        beta_exports.record(session, user.id, execution_id, data)
+    except beta_exports.InvalidExportError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
 
 
 @router.get("/{execution_id}/assets", response_model=list[GeneratedAssetRead])
@@ -317,7 +354,8 @@ def get_execution_timeline(execution_id: UUID, service: CampaignServiceDep) -> E
     timeline, then opens the stream from `last_event_id`, and sees the whole
     run rather than only what happens from now on.
     """
-    if service.get_execution(execution_id) is None:
+    execution = service.get_execution(execution_id)
+    if execution is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Execution not found")
     events, last_event_id = service.get_execution_timeline(execution_id)
     return ExecutionTimeline(
@@ -325,6 +363,7 @@ def get_execution_timeline(execution_id: UUID, service: CampaignServiceDep) -> E
         events=public_output(events),
         last_event_id=last_event_id,
         is_running=service.is_execution_running(execution_id),
+        status=execution.status,
     )
 
 

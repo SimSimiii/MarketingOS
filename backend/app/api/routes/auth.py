@@ -12,17 +12,22 @@ token as the body, so neither is a second way in.
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, Header, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlmodel import Session, col, select
 
 from app.api.deps import SessionDep
-from app.auth import service
+from app.auth import beta, service
 from app.auth.dependencies import ACCESS_TOKEN_COOKIE, CurrentUserDep
 from app.auth.rate_limits import AuthThrottledError, password_attempt
 from app.core.config import get_settings
+from app.models.beta_invitation import BetaInvitation
 from app.models.user import User, UserSession
 from app.schemas.auth import (
     AuthConfigRead,
     ChangePasswordRequest,
+    InvitationAccept,
+    InvitationLookup,
+    InvitationRead,
     LoginRequest,
     RefreshRequest,
     RegisterRequest,
@@ -30,6 +35,12 @@ from app.schemas.auth import (
     TokenResponse,
     UserRead,
 )
+from app.schemas.support import (
+    SupportRequestCreate,
+    SupportRequestRead,
+    VerifiedSupportRequestCreate,
+)
+from app.services import support
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -71,6 +82,12 @@ def _clear_cookies(response: Response) -> None:
     response.delete_cookie(REFRESH_TOKEN_COOKIE, path=_REFRESH_COOKIE_PATH)
 
 
+def _refresh_failure(code: int, message: str) -> JSONResponse:
+    failure = JSONResponse(status_code=code, content={"detail": message})
+    _clear_cookies(failure)
+    return failure
+
+
 def _client_ip(request: Request) -> str | None:
     # X-Forwarded-For is client-controlled, and behind API Gateway or
     # CloudFront the left-most entry is the one the edge saw. Stored for a
@@ -81,12 +98,20 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-def _token_response(tokens: service.IssuedTokens) -> TokenResponse:
+def _user_read(session: Session, user: User) -> UserRead:
+    result = UserRead.model_validate(user)
+    if invitation := session.get(BetaInvitation, user.id):
+        return UserRead.model_validate({**result.model_dump(), "beta_expires_at": invitation.expires_at,
+                                        "beta_accepted_at": invitation.accepted_at})
+    return result
+
+
+def _token_response(session: Session, tokens: service.IssuedTokens) -> TokenResponse:
     return TokenResponse(
         access_token=tokens.access_token,
         refresh_token=tokens.refresh_token,
         expires_in=tokens.expires_in,
-        user=UserRead.model_validate(tokens.user),
+        user=_user_read(session, tokens.user),
     )
 
 
@@ -97,7 +122,7 @@ def _issue(
         session, user, user_agent=user_agent, ip_address=_client_ip(request)
     )
     _set_cookies(response, tokens)
-    return _token_response(tokens)
+    return _token_response(session, tokens)
 
 
 def _password_attempt(session: Session, email: str, namespace: str) -> None:
@@ -144,6 +169,34 @@ def register(
     return _issue(session, user, request, response, user_agent)
 
 
+@router.post("/invitation", response_model=InvitationRead)
+def inspect_invitation(data: InvitationLookup, session: SessionDep, response: Response) -> InvitationRead:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        invitation, user = beta.pending_invitation(session, data.token)
+    except beta.InvitationError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return InvitationRead(email=user.email, full_name=user.full_name, expires_at=invitation.expires_at,
+                          job_limit=user.monthly_run_quota)
+
+
+@router.post("/invitation/accept", response_model=TokenResponse)
+def accept_invitation(
+    data: InvitationAccept, session: SessionDep, request: Request, response: Response,
+    user_agent: Annotated[str | None, Header()] = None,
+) -> TokenResponse:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        _, user = beta.pending_invitation(session, data.token)
+        _password_attempt(session, user.email, "customer.invitation")
+        user = beta.accept_invitation(session, data.token, data.password)
+        return _issue(session, user, request, response, user_agent)
+    except beta.InvitationError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    except service.AccountSuspendedError as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(
     data: LoginRequest,
@@ -155,11 +208,11 @@ def login(
     _password_attempt(session, str(data.email), "customer.login")
     try:
         user = service.authenticate(session, email=data.email, password=data.password)
+        return _issue(session, user, request, response, user_agent)
     except service.AccountSuspendedError as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
     except service.AuthError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
-    return _issue(session, user, request, response, user_agent)
 
 
 @router.post("/refresh", response_model=TokenResponse)
@@ -170,22 +223,20 @@ def refresh(
     response: Response,
     user_agent: Annotated[str | None, Header()] = None,
     mos_refresh_token: Annotated[str | None, Cookie()] = None,
-) -> TokenResponse:
+) -> TokenResponse | Response:
     raw = data.refresh_token or mos_refresh_token
     if not raw:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No refresh token.")
+        return _refresh_failure(status.HTTP_401_UNAUTHORIZED, "No refresh token.")
     try:
         tokens = service.refresh(
             session, raw, user_agent=user_agent, ip_address=_client_ip(request)
         )
     except service.AccountSuspendedError as exc:
-        _clear_cookies(response)
-        raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from exc
+        return _refresh_failure(status.HTTP_403_FORBIDDEN, str(exc))
     except service.AuthError as exc:
-        _clear_cookies(response)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+        return _refresh_failure(status.HTTP_401_UNAUTHORIZED, str(exc))
     _set_cookies(response, tokens)
-    return _token_response(tokens)
+    return _token_response(session, tokens)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -204,8 +255,32 @@ def logout(
 
 
 @router.get("/me", response_model=UserRead)
-def me(user: CurrentUserDep) -> UserRead:
-    return UserRead.model_validate(user)
+def me(user: CurrentUserDep, session: SessionDep) -> UserRead:
+    return _user_read(session, user)
+
+
+@router.get("/support-requests", response_model=list[SupportRequestRead])
+def support_requests(user: CurrentUserDep, session: SessionDep) -> list[SupportRequestRead]:
+    return support.list_requests(session, user.id)
+
+
+@router.post("/support-requests", response_model=SupportRequestRead, status_code=201)
+def submit_support_request(data: SupportRequestCreate, user: CurrentUserDep, session: SessionDep) -> SupportRequestRead:
+    return support.submit(session, user.id, data)
+
+
+@router.post("/support-requests/verified", response_model=SupportRequestRead, status_code=201)
+def submit_verified_support_request(data: VerifiedSupportRequestCreate, session: SessionDep) -> SupportRequestRead:
+    """Verify ownership even after beta expiry, without issuing a session."""
+    _password_attempt(session, str(data.email), "customer.login")
+    try:
+        user = service.verify_credentials(session, email=data.email, password=data.password)
+    except service.AuthError as exc:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+    invitation = session.get(BetaInvitation, user.id)
+    if invitation is not None and invitation.accepted_at is None:
+        raise HTTPException(403, "Contact the person who sent your invitation to get help.")
+    return support.submit(session, user.id, data)
 
 
 @router.get("/sessions", response_model=list[SessionRead])

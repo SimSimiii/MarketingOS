@@ -1,4 +1,5 @@
 import type { ApiSchemas } from "@/lib/api-schema";
+import { SourceLink } from "@/components/source-link";
 
 export function SourceReviewDetails({ decision, sources }: {
   decision: ApiSchemas["GroundingDecision"];
@@ -15,7 +16,7 @@ export function SourceReviewDetails({ decision, sources }: {
             <blockquote key={i} className="border-l pl-3 text-muted-foreground">
               <p>{citation.quote}</p>
               {sources?.[citation.source_id] && (
-                <cite className="break-all text-xs">{sources[citation.source_id]}</cite>
+                <SourceLink source={sources[citation.source_id]} />
               )}
             </blockquote>
           ))}

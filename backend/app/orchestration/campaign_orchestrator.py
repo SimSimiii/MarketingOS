@@ -944,11 +944,12 @@ class CampaignOrchestrator:
         self._persist_assets(campaign, execution, result, observer)
         quota_checkpoint = None
         buyer_edit_paused = any(outcome.buyer_review_interrupted for outcome in result.outcomes)
-        if (resumable and session.quota_message
+        if (resumable and (session.quota_message or (session.interrupted_role and session.completed_responses))
                 and (result.status == "provider_unavailable" or buyer_edit_paused)):
             quota_checkpoint = {
-                "message": session.quota_message,
-                "role": session.quota_role,
+                "kind": "quota" if session.quota_message else "interrupted",
+                "message": session.quota_message or "Generation was interrupted. Resume using the saved plan and completed responses.",
+                "role": session.quota_role or session.interrupted_role,
                 "responses": session.completed_responses,
                 "prior_learnings": knowledge.saved_learnings,
                 "campaign_updated_at": campaign.updated_at.isoformat(),

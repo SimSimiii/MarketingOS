@@ -213,6 +213,7 @@ class MapOptions(BaseModel):
     geography: str = Field(default="", max_length=200)
     language: str = Field(default="", max_length=100)
     exclusions: str = Field(default="", max_length=1000)
+    offer_focus: str = Field(default="", max_length=600)
     objective: Literal["customers", "partners", "both"] = "customers"
     mode: Literal["refresh", "explore", "reassess"] = "refresh"
 

@@ -98,14 +98,14 @@ export function AccountMenu() {
       </div>
       <div className="mt-3 border-t border-white/[0.06] pt-2.5">
         <div className="flex items-center justify-between text-[0.625rem] font-medium uppercase tracking-[0.16em] text-muted-foreground">
-          <span>{account.plan} plan</span>
-          {quota > 0 && (
+          <span>{account.beta_expires_at ? "Private beta" : `${account.plan} plan`}</span>
+          {!account.beta_expires_at && quota > 0 && (
             <span className="tabular-nums tracking-normal">
               {used}/{quota} runs
             </span>
           )}
         </div>
-        {quota > 0 && (
+        {!account.beta_expires_at && quota > 0 && (
           <div
             className="mt-2 h-1 overflow-hidden rounded-full bg-white/[0.06]"
             role="meter"

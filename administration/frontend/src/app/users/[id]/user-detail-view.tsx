@@ -45,6 +45,7 @@ function Body() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [checkedAt, setCheckedAt] = useState(0);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -52,6 +53,7 @@ function Body() {
       const [detail, space] = await Promise.all([api.getUser(id), api.getWorkspace(id)]);
       setUser(detail);
       setWorkspace(space);
+      setCheckedAt(Date.now());
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : "Could not load this account.");
     }
@@ -61,7 +63,7 @@ function Body() {
     if (!id) return;
     let active = true;
     void Promise.all([api.getUser(id), api.getWorkspace(id)]).then(([detail, space]) => {
-      if (active) { setUser(detail); setWorkspace(space); }
+      if (active) { setUser(detail); setWorkspace(space); setCheckedAt(Date.now()); }
     }).catch(exception => { if (active) setError(String(exception)); });
     return () => { active = false; };
   }, [id]);
@@ -128,7 +130,7 @@ function Body() {
           label="Runs"
           value={user.runs}
           hint={
-            user.monthly_run_quota > 0
+            user.beta_expires_at ? `${user.runs_used} used of ${user.monthly_run_quota} beta jobs` : user.monthly_run_quota > 0
               ? `${user.runs_used} used of ${user.monthly_run_quota} this period`
               : "no quota set (unlimited)"
           }
@@ -147,6 +149,13 @@ function Body() {
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
+        {user.beta_expires_at && <Card title="Private beta access">
+          <p className="text-sm font-medium">{Date.parse(user.beta_expires_at) <= checkedAt ? "Expired" : user.beta_accepted_at ? "Accepted" : "Invitation pending"}</p>
+          <p className="mt-1 text-sm text-muted">Access ends {formatDateTime(user.beta_expires_at)}.</p>
+          <p className="mt-1 text-sm text-muted">{Math.max(0, user.monthly_run_quota - user.runs_used)} jobs remaining. Increase the total allowance below to grant more jobs.</p>
+          {canWrite && user.beta_accepted_at && <div className="mt-3"><ExtendBetaForm user={user} onSubmit={run} /></div>}
+        </Card>}
+        {user.beta_expires_at && <FirstEmailFeedbackCard user={user} />}
         <Card title="Plan and quota">
           {canWrite ? (
             <PlanForm user={user} onSubmit={run} />
@@ -213,6 +222,26 @@ function Body() {
   );
 }
 
+function FirstEmailFeedbackCard({ user }: { user: UserDetail }) {
+  const feedback = user.beta_feedback;
+  const usability = { ready_to_use: "Ready to use", needs_changes: "Would use after changes", would_not_use: "Would not use" };
+  const interest = { yes: "Yes", maybe: "Maybe, depending on price", no: "No", too_early: "Too early to tell" };
+  return (
+    <Card title="First-email feedback">
+      {!feedback ? <p className="text-sm text-muted">No feedback submitted yet.</p> : (
+        <div className="space-y-3 text-sm">
+          <p className="text-xs text-muted">Submitted {formatDateTime(feedback.submitted_at)} · {feedback.edited ? "Edited email" : "Original email"}</p>
+          <dl className="grid gap-3 sm:grid-cols-2">
+            <div><dt className="text-xs text-muted">Email usability</dt><dd className="mt-1 font-medium">{usability[feedback.usability]}</dd></div>
+            <div><dt className="text-xs text-muted">Interest in a paid offer</dt><dd className="mt-1 font-medium">{interest[feedback.paid_interest]}</dd></div>
+          </dl>
+          <div className="border-t border-line pt-3"><p className="text-xs text-muted">Main improvement</p><p className="mt-1 whitespace-pre-wrap break-words">{feedback.improvement || "No suggestion provided."}</p></div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function PlanForm({
   user,
   onSubmit,
@@ -250,12 +279,12 @@ function PlanForm({
         <option value="business">Business</option>
       </Select>
       <Field
-        label="Runs per period"
+        label={user.beta_expires_at ? "Total beta jobs" : "Runs per period"}
         type="number"
         min={0}
         value={quota}
         onChange={(event) => setQuota(event.target.value)}
-        hint="0 means unlimited."
+        hint={user.beta_expires_at ? "Increase this number to grant additional jobs. Zero pauses new jobs." : "0 means unlimited."}
       />
       <Field
         label="Reason"
@@ -280,11 +309,24 @@ function PlanForm({
             setBusy(false);
           }}
         >
-          Reset the period
+          {user.beta_expires_at ? "Return all used jobs" : "Reset the period"}
         </Button>
       </div>
     </form>
   );
+}
+
+function ExtendBetaForm({ user, onSubmit }: { user: UserDetail; onSubmit: (action: () => Promise<unknown>, message: string) => Promise<void> }) {
+  const [days, setDays] = useState("7");
+  const [busy, setBusy] = useState(false);
+  return <form className="flex flex-wrap items-end gap-2" onSubmit={async (event) => {
+    event.preventDefault(); setBusy(true);
+    await onSubmit(() => api.extendBeta(user.id, Number(days)), "Beta access extended.");
+    setBusy(false);
+  }}>
+    <Field label="Additional access days" type="number" min={1} max={365} required value={days} onChange={(event) => setDays(event.target.value)} />
+    <Button type="submit" disabled={busy}>{busy ? "Extending…" : "Extend access"}</Button>
+  </form>;
 }
 
 function AccessActions({

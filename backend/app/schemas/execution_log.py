@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, field_serializer
 
 from app.api.public_output import public_message
-from app.models.enums import LogLevel
+from app.models.enums import ExecutionStatus, LogLevel
 from app.schemas.types import UtcDatetime
 
 
@@ -41,3 +41,4 @@ class ExecutionTimeline(BaseModel):
     events: list[dict] = []
     last_event_id: int = 0
     is_running: bool = False
+    status: ExecutionStatus | None = None

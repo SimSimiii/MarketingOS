@@ -30,6 +30,7 @@ from app.schemas.market import (
     CapabilityProfileRead,
     CapabilityProfileRequest,
     DemandMapRead,
+    FirstCampaignAudienceReview,
     FirstCampaignRequest,
     JobStatusRead,
     MapAudienceRequest,
@@ -52,7 +53,13 @@ from app.schemas.market import (
     prospect_reads,
     radar_reads,
 )
-from app.services.market_service import MarketError, MarketService, all_jobs, job_for
+from app.services.market_service import (
+    MarketError,
+    MarketService,
+    all_jobs,
+    first_campaign_job_for,
+    job_for,
+)
 
 
 def _guard_brand(
@@ -145,6 +152,41 @@ def read_jobs(session: SessionDep, principal: PrincipalDep) -> list[JobStatusRea
     return [JobStatusRead(**vars(job)) for job in all_jobs() if job.brand_id in visible]
 
 
+def _first_campaign_audience_name(
+    service: MarketService, brand_id: UUID, review: FirstCampaignAudienceReview, data: FirstCampaignRequest,
+) -> str:
+    demand = service.demand(brand_id)
+    if demand is None:
+        raise HTTPException(409, "The audience map changed. Review the latest recommendation.")
+    if data.custom_audience is None:
+        allowed = {choice.name for choice in review.choices}
+        found = demand.named(data.selected_audience)
+        if found is None or found.name not in allowed:
+            raise HTTPException(409, "Choose an audience from the current recommendations.")
+        return found.name
+
+    draft = data.custom_audience.as_segment()
+    existing = demand.named(draft.name)
+    if existing is not None:
+        # A previous save may have succeeded before job admission failed.
+        # Reuse an identical manual audience without overwriting another one.
+        fields = ("organization", "workflow", "need", "signals", "where")
+        if existing.added_by != "user" or any(getattr(existing, field) != getattr(draft, field) for field in fields):
+            raise HTTPException(409, "That audience name is already in use. Choose another name.")
+        draft = existing
+        admission = demand.research_admission_for(draft)
+    else:
+        admission = draft.admission(demand.segments, allow_topic_research=True)
+    if not admission.researchable:
+        raise HTTPException(422, " ".join(admission.reasons))
+    if existing is None:
+        try:
+            draft, _ = service.add_user_audience(brand_id, draft)
+        except MarketError as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return draft.name
+
+
 @router.post("/{brand_id}/first-campaign", response_model=JobStatusRead, status_code=202)
 async def prepare_first_campaign(
     brand_id: UUID, data: FirstCampaignRequest, session: SessionDep, provider: AIProviderDep,
@@ -152,14 +194,83 @@ async def prepare_first_campaign(
     brand = _brand(session, brand_id)
     if data.offer_page_url and session.get(ProductOffer, brand_id):
         raise HTTPException(422, "This campaign uses the saved product URL.")
-    current = job_for(brand_id)
+    current = first_campaign_job_for(brand_id, session.get_bind())
     if current and current.kind == "first_campaign" and current.state == "running":
         return JobStatusRead(**vars(current))
+    review = current.offer_review if current and current.kind == "first_campaign" else None
+    audience_review = current.audience_review if current and current.kind == "first_campaign" else None
+    objective = data.objective
+    sender_name = data.sender_name.strip()
+    offer_focus = ""
+    offer_page_url = str(data.offer_page_url) if data.offer_page_url else None
+    confirmed_offer = data.confirmed_offer
+    selected_audience = ""
+    resume_from = None
+    review_offer_first = data.review_offer_first
+    if data.resume_preparation:
+        if current is None:
+            raise HTTPException(409, "There is no saved preparation to resume. Start with your saved brand sources.")
+        if current.campaign_id or review is not None or audience_review is not None:
+            return JobStatusRead(**vars(current))
+        objective = current.objective
+        sender_name = current.sender_name
+        offer_focus = current.offer_focus
+        selected_audience = current.selected_audience
+        confirmed_offer = current.approved_offer or None
+        review_offer_first = current.review_offer_first
+        if "offer_page_url" not in data.model_fields_set:
+            offer_page_url = current.offer_page_url
+        if current.calls or current.continuation_charged:
+            resume_from = confirmed_offer or current.started_at.isoformat()
+    elif data.confirmed_audience_review:
+        if current is None or audience_review is None or audience_review.fingerprint != data.confirmed_audience_review:
+            raise HTTPException(409, "This audience recommendation changed. Open the latest preparation and try again.")
+        objective = current.objective
+        sender_name = current.sender_name
+        offer_focus = current.offer_focus
+        offer_page_url = current.offer_page_url
+        confirmed_offer = None if data.revisit_offer else current.approved_offer
+        review_offer_first = True
+        if not data.revisit_offer:
+            selected_audience = _first_campaign_audience_name(MarketService(session), brand_id, audience_review, data)
+        if current.calls or current.continuation_charged:
+            resume_from = data.confirmed_audience_review
+    elif data.confirmed_offer:
+        if current is None or review is None or review.fingerprint != data.confirmed_offer:
+            raise HTTPException(409, "This offer review changed. Open the latest preparation and try again.")
+        objective = current.objective
+        sender_name = current.sender_name
+        offer_focus = data.offer_focus
+        if data.offer_focus == current.offer_focus:
+            selected_audience = current.selected_audience
+        if "offer_page_url" not in data.model_fields_set:
+            offer_page_url = current.offer_page_url
+        review_offer_first = True
+        if current.calls or current.continuation_charged:
+            resume_from = data.confirmed_offer
+    elif review is not None or audience_review is not None:
+        return JobStatusRead(**vars(current))
+    elif current and current.kind == "first_campaign" and current.review_offer_first and not current.campaign_id:
+        # A retry after an interrupted preparation should return to offer review
+        # and retain the note the sender already submitted.
+        review_offer_first = True
+        offer_focus = current.offer_focus
+        if data.objective == current.objective:
+            confirmed_offer = current.approved_offer or None
+            selected_audience = current.selected_audience
+            sender_name = current.sender_name
+            if "offer_page_url" not in data.model_fields_set:
+                offer_page_url = current.offer_page_url
+            if current.calls or current.continuation_charged:
+                resume_from = confirmed_offer or current.started_at.isoformat()
     try:
         job = MarketService(session).launch_first_campaign(
-            brand, provider, session.get_bind(), objective=data.objective,
-            offer_page_url=str(data.offer_page_url) if data.offer_page_url else None,
-            sender_name=data.sender_name.strip(),
+            brand, provider, session.get_bind(), objective=objective,
+            offer_page_url=offer_page_url,
+            sender_name=sender_name,
+            review_offer_first=review_offer_first, confirmed_offer=confirmed_offer,
+            offer_focus=offer_focus, resume_from=resume_from,
+            selected_audience=selected_audience,
         )
     except MarketError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
@@ -280,14 +391,14 @@ async def start_proof_hunt(
 
 
 @router.get("/{brand_id}/job", response_model=JobStatusRead | None)
-def read_job(brand_id: UUID, session: SessionDep) -> JobStatusRead | None:
+def read_job(brand_id: UUID, session: SessionDep, kind: str | None = None) -> JobStatusRead | None:
     """Where the running (or last finished) scan or hunt got to.
 
     Polled rather than streamed: a scan is a handful of calls, and the whole
     SSE apparatus exists for runs that produce a timeline somebody watches.
     """
     _brand(session, brand_id)
-    job = job_for(brand_id)
+    job = first_campaign_job_for(brand_id, session.get_bind()) if kind == "first_campaign" else job_for(brand_id)
     return JobStatusRead(**vars(job)) if job is not None else None
 
 

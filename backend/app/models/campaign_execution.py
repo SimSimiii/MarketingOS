@@ -90,10 +90,21 @@ class CampaignExecution(SQLModel, table=True):
         return "ready_with_suggestions" if self.has_editorial_suggestions else "ready"
 
     @property
-    def quota_resume_message(self) -> str | None:
+    def resume_message(self) -> str | None:
         if self.status in {ExecutionStatus.COMPLETED, ExecutionStatus.FAILED}:
             return ((self.result or {}).get("_quota_checkpoint") or {}).get("message")
         return None
+
+    @property
+    def resume_role(self) -> str | None:
+        if self.resume_message:
+            return (self.result or {})["_quota_checkpoint"].get("role")
+        return None
+
+    @property
+    def quota_resume_message(self) -> str | None:
+        checkpoint = (self.result or {}).get("_quota_checkpoint") or {}
+        return self.resume_message if checkpoint.get("kind", "quota") == "quota" else None
 
     @property
     def quota_resume_role(self) -> str | None:

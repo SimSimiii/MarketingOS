@@ -6,10 +6,12 @@ from uuid import UUID
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlmodel import Session
 
+from app.auth.beta import access_error
 from app.auth.principal import Principal
 from app.auth.tokens import TokenError, decode_access_token
 from app.core.config import get_settings
 from app.core.database import get_session
+from app.models.beta_invitation import BetaInvitation
 from app.models.enums import UserStatus
 from app.models.user import User
 
@@ -80,6 +82,10 @@ def get_principal(
             status.HTTP_403_FORBIDDEN,
             user.suspended_reason or "This account has been suspended.",
         )
+    if error := access_error(session.get(BetaInvitation, user.id)):
+        # A cookie for expired beta access no longer authorizes requests.
+        # The normal refresh flow clears both cookies and returns to sign-in.
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, error, headers={"WWW-Authenticate": "Bearer"})
     return Principal(user=user, enforced=settings.auth_required)
 
 

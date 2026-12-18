@@ -263,6 +263,10 @@ def test_guided_choices_show_distinct_supported_arguments_and_pass_the_selection
     assert audience in buyer_call.system_prompt
     result = client.get(f"/api/executions/{execution_id}/result").json()
     assert result["recommendation_snapshot"]["acquisition_argument"] == selected
+    assert result["commercial_sources"]["audience"] == {"S1": source_url}
+    assert [problem["id"] for problem in result["commercial_sources"]["audience_problems"]] == ["P2"]
+    assert result["commercial_sources"]["product"]["E2"]["quote"] == facts[1].verbatim
+    assert result["commercial_sources"]["product"]["E7"]["source"] == homepage
     brief = result["result"]["brief"]["emails"][0]
     assert brief["single_idea"] == outcome
     assert brief["problem_ids"] == ["P2"]
@@ -320,5 +324,7 @@ def test_guided_choices_show_distinct_supported_arguments_and_pass_the_selection
 
     with Session(engine) as db:
         ArtifactStore(db).save(scope, artifacts, fingerprint_documents([]))
+    historical = client.get(f"/api/executions/{execution_id}/result").json()
+    assert historical["commercial_sources"] == result["commercial_sources"]
     assert client.get(endpoint + "/generation-advice").json()["acquisition_choices"] == []
     assert client.post(endpoint + "/start", json={"acquisition_argument_id": selected["id"]}).status_code == 422

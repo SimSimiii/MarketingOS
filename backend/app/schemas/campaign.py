@@ -13,9 +13,10 @@ from pydantic import (
 
 from app.api.public_output import public_output
 from app.core.config import get_settings
+from app.market.audience_research import AudienceProblem
 from app.market.qualification import CompanyQualification
 from app.market.relevance import CampaignReadiness, CampaignRecommendation
-from app.marketing.acquisition import AcquisitionChoice
+from app.marketing.acquisition import AcquisitionChoice, ArgumentProof
 from app.marketing.contract import DeliverableKind, parse_contract
 from app.marketing.grounding import absolute_destination
 from app.marketing.intent import CampaignIntent, infer_intent
@@ -394,6 +395,8 @@ class CampaignExecutionRead(BaseModel):
     delivery_status: DeliveryStatus | None = None
     quota_resume_message: str | None = None
     quota_resume_role: str | None = None
+    resume_message: str | None = None
+    resume_role: str | None = None
     outcome_status: str = "pending"
     review_reasons: list[str] = Field(default_factory=list)
     error_message: str | None
@@ -432,8 +435,15 @@ class CampaignExecutionDetail(CampaignExecutionRead):
     assets: list[GeneratedAssetRead] = []
 
 
+class CampaignCommercialSources(BaseModel):
+    product: dict[str, ArgumentProof] = Field(default_factory=dict)
+    audience: dict[str, str] = Field(default_factory=dict)
+    audience_problems: list[AudienceProblem] = Field(default_factory=list)
+
+
 class CampaignResultRead(CampaignExecutionDetail):
     result: dict | None = None
+    commercial_sources: CampaignCommercialSources = Field(default_factory=CampaignCommercialSources)
 
     @field_serializer("result")
     def hide_result_details(self, value: dict | None) -> dict | None:

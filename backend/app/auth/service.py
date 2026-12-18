@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 
 from sqlmodel import Session, col, select
 
+from app.auth.beta import access_error
 from app.auth.passwords import hash_password, verify_password
 from app.auth.tokens import (
     create_access_token,
@@ -25,6 +26,7 @@ from app.auth.tokens import (
     refresh_expiry,
 )
 from app.core.config import get_settings
+from app.models.beta_invitation import BetaInvitation
 from app.models.enums import UserPlan, UserRole, UserStatus
 from app.models.user import User, UserSession
 
@@ -104,7 +106,7 @@ def register(
     return user
 
 
-def authenticate(session: Session, *, email: str, password: str) -> User:
+def verify_credentials(session: Session, *, email: str, password: str) -> User:
     user = find_by_email(session, email)
     # Hash even when there is no such account, so the response time does not
     # answer "does this address have an account here" on its own.
@@ -112,10 +114,17 @@ def authenticate(session: Session, *, email: str, password: str) -> User:
     ok = verify_password(password, reference)
     if user is None or not ok:
         raise AuthError("Wrong email or password.")
+    return user
+
+
+def authenticate(session: Session, *, email: str, password: str) -> User:
+    user = verify_credentials(session, email=email, password=password)
     if user.status == UserStatus.SUSPENDED:
         raise AccountSuspendedError(
             user.suspended_reason or "This account has been suspended. Contact support."
         )
+    if error := access_error(session.get(BetaInvitation, user.id)):
+        raise AccountSuspendedError(error)
     return user
 
 
@@ -126,6 +135,8 @@ def issue_tokens(
     user_agent: str | None = None,
     ip_address: str | None = None,
 ) -> IssuedTokens:
+    if error := access_error(session.get(BetaInvitation, user.id)):
+        raise AccountSuspendedError(error)
     access_token, expires_in = create_access_token(
         user.id, user.email, str(user.role), str(user.plan), token_version=user.token_version
     )
@@ -176,6 +187,8 @@ def refresh(
         raise AccountSuspendedError(
             user.suspended_reason or "This account has been suspended. Contact support."
         )
+    if error := access_error(session.get(BetaInvitation, user.id)):
+        raise AccountSuspendedError(error)
 
     now = datetime.now(UTC)
     from sqlalchemy import update

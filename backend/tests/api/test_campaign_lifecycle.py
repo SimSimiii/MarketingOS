@@ -6,6 +6,7 @@ import asyncio
 import json
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from sqlmodel import Session, select
@@ -151,7 +152,8 @@ def test_campaign_list_reports_the_status_of_the_latest_run(client: TestClient):
     assert listed["last_run_at"] is not None
 
 
-def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(client, provider, monkeypatch):
+@pytest.mark.parametrize("quota", [True, False])
+def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(client, provider, monkeypatch, quota):
     from app.core.config import get_settings
 
     monkeypatch.setattr(get_settings(), "ai_billing", "subscription")
@@ -162,7 +164,7 @@ def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(clie
         async def generate(self, request):
             if request.role == "claim_reviewer" and self.quota:
                 raise ProviderCallError(
-                    "Subscription exhausted", retryable=False, quota_exhausted=True,
+                    "Subscription exhausted" if quota else "Provider disconnected", retryable=False, quota_exhausted=quota,
                     user_message="Try again at 7:39 PM.",
                 )
             return await super().generate(request)
@@ -177,8 +179,12 @@ def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(clie
     first = client.post(f"/api/campaigns/{campaign['id']}/start", json={"generate_anyway": True}).json()
     stopped = await_terminal_status(client, first["id"])
     assert stopped["status"] == "failed"
-    assert stopped["quota_resume_message"] == "Try again at 7:39 PM."
-    assert stopped["quota_resume_role"] == "claim_reviewer"
+    assert stopped["resume_message"]
+    assert stopped["resume_role"] == "claim_reviewer"
+    assert stopped["quota_resume_message"] == ("Try again at 7:39 PM." if quota else None)
+    assert stopped["quota_resume_role"] == ("claim_reviewer" if quota else None)
+    timeline = client.get(f"/api/executions/{first['id']}/timeline").json()
+    assert timeline["status"] == "failed"
     plan_calls = recorded.calls_by_role["strategist"]
     writer_calls = recorded.calls_by_role["email_writer"]
     assert plan_calls > 0 and writer_calls == 1
@@ -187,7 +193,7 @@ def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(clie
     retry = client.post(f"/api/executions/{first['id']}/resume")
     assert retry.status_code == 202, retry.text
     paused_again = await_terminal_status(client, retry.json()["id"])
-    assert paused_again["quota_resume_role"] == "claim_reviewer"
+    assert paused_again["resume_role"] == "claim_reviewer"
     assert recorded.calls_by_role["strategist"] == plan_calls
     assert recorded.calls_by_role["email_writer"] == writer_calls
 
@@ -197,6 +203,7 @@ def test_quota_resume_reuses_the_plan_and_draft_without_a_second_model_call(clie
     finished = await_terminal_status(client, resumed.json()["id"])
     assert finished["status"] == "completed", finished
     assert finished["quota_resume_message"] is None
+    assert finished["resume_message"] is None
     assert len(finished["assets"]) == 1
     assert recorded.calls_by_role["strategist"] == plan_calls
     assert recorded.calls_by_role["email_writer"] == writer_calls

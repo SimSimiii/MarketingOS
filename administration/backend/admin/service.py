@@ -16,10 +16,14 @@ from __future__ import annotations
 import secrets
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
+from app.auth.beta import new_invitation_token
 from app.auth.passwords import hash_password
 from app.models.admin import AdminAuditLog, AdminUser
+from app.models.beta_feedback import BetaFeedback
+from app.models.beta_invitation import BetaInvitation
 from app.models.brand import Brand
 from app.models.campaign import Campaign
 from app.models.campaign_execution import CampaignExecution
@@ -28,12 +32,16 @@ from app.models.enums import ExecutionStatus, UserPlan, UserRole, UserStatus
 from app.models.knowledge_document import KnowledgeDocument
 from app.models.user import User, UserSession
 from app.models.user_settings import UserSettings
+from app.schemas.beta_feedback import BetaFeedbackRead
 from fastapi import HTTPException, Request, status
-from sqlalchemy import delete, func
+from sqlalchemy import delete, func, update
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
 from .config import get_admin_settings
 from .schemas import (
+    BetaInvitationCreate,
+    BetaInvitationCreated,
     OverviewResponse,
     TesterAccountCreate,
     TesterAccountCreated,
@@ -148,6 +156,9 @@ def list_users(
     brands = _counts_by_owner(session, Brand)
     campaigns = _counts_by_owner(session, Campaign)
     runs = _runs_by_owner(session)
+    invitations = {row.user_id: row for row in session.exec(select(BetaInvitation).where(
+        col(BetaInvitation.user_id).in_([user.id for user in rows]),
+    ))}
     return [
         UserSummary(
             id=user.id,
@@ -163,6 +174,8 @@ def list_users(
             runs=runs.get(user.id, 0),
             created_at=user.created_at,
             last_login_at=user.last_login_at,
+            beta_expires_at=invitations[user.id].expires_at if user.id in invitations else None,
+            beta_accepted_at=invitations[user.id].accepted_at if user.id in invitations else None,
         )
         for user in rows
     ], total
@@ -194,6 +207,8 @@ def user_detail(session: Session, user: User) -> UserDetail:
         .where(col(Campaign.owner_id) == user.id)
     ).one()
     runs, input_tokens, output_tokens, cost, last_run = spend
+    invitation = session.get(BetaInvitation, user.id)
+    feedback = session.get(BetaFeedback, user.id) if invitation else None
 
     return UserDetail(
         id=user.id,
@@ -209,16 +224,88 @@ def user_detail(session: Session, user: User) -> UserDetail:
         runs=runs,
         created_at=user.created_at,
         last_login_at=user.last_login_at,
+        beta_expires_at=invitation.expires_at if invitation else None,
+        beta_accepted_at=invitation.accepted_at if invitation else None,
         suspended_reason=user.suspended_reason,
         active_sessions=sessions_live,
         total_input_tokens=int(input_tokens or 0),
         total_output_tokens=int(output_tokens or 0),
         estimated_cost_usd=round(float(cost or 0.0), 4),
         last_run_at=_as_datetime(last_run),
+        beta_feedback=BetaFeedbackRead.model_validate(feedback) if feedback else None,
     )
 
 
 # ── Changing ─────────────────────────────────────────────────────────────────
+
+
+def create_beta_invitation(
+    session: Session, admin: AdminUser | None, data: BetaInvitationCreate, ip: str | None,
+) -> BetaInvitationCreated:
+    email = data.email.strip().lower()
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(days=data.expires_in_days)
+    token, digest = new_invitation_token()
+    user = session.exec(select(User).where(col(User.email) == email).with_for_update()).first()
+    try:
+        if user is None:
+            user = User(email=email, password_hash="$2b$12$" + "." * 53, status=UserStatus.PENDING,
+                        full_name=data.full_name, company_name=data.company_name,
+                        monthly_run_quota=data.job_limit)
+            session.add(user)
+            session.flush()
+            session.add(BetaInvitation(user_id=user.id, token_hash=digest, expires_at=expires_at))
+            action = "beta.invite"
+        else:
+            # Reissue an unused named invitation, invalidating the old link.
+            # Existing customer accounts and accepted invitations are never replaced.
+            if user.status != UserStatus.PENDING:
+                raise HTTPException(409, "An account already exists for that address.")
+            changed = session.execute(update(BetaInvitation).where(
+                BetaInvitation.user_id == user.id, col(BetaInvitation.accepted_at).is_(None),
+            ).values(token_hash=digest, expires_at=expires_at))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "An account already exists for that address.")
+            user.full_name, user.company_name = data.full_name, data.company_name
+            user.monthly_run_quota = data.job_limit
+            user.updated_at = now
+            session.add(user)
+            action = "beta.reissue"
+        detail = {"email": email, "job_limit": data.job_limit, "expires_at": expires_at.isoformat()}
+        if admin is None:
+            detail["channel"] = "iam_bootstrap"
+        log_action(session, admin, action, target_type="user", target_id=user.id, detail=detail, ip=ip)
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(409, "This invitation changed. Refresh the accounts and try again.") from exc
+    session.refresh(user)
+    path = f"/invite/#{token}"
+    settings = get_admin_settings()
+    configured = (settings.platform_app_url or ("" if settings.is_production else "http://localhost:3000")).rstrip("/")
+    try:
+        parsed = urlsplit(configured)
+        valid = (parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username and not parsed.password
+                 and not parsed.query and not parsed.fragment and not parsed.path)
+    except ValueError:
+        valid = False
+    return BetaInvitationCreated(user=user_detail(session, user), invitation_path=path,
+                                 invitation_url=f"{configured}{path}" if valid else None)
+
+
+def extend_beta_access(
+    session: Session, admin: AdminUser, user: User, days: int, ip: str | None,
+) -> UserDetail:
+    invitation = session.exec(select(BetaInvitation).where(BetaInvitation.user_id == user.id).with_for_update()).first()
+    if invitation is None or invitation.accepted_at is None:
+        raise HTTPException(409, "Only an accepted beta account can have its access extended. Reissue unused invitations.")
+    before = invitation.expires_at.replace(tzinfo=UTC)
+    invitation.expires_at = max(before, datetime.now(UTC)) + timedelta(days=days)
+    session.add(invitation)
+    log_action(session, admin, "beta.extend", target_type="user", target_id=user.id,
+               detail={"before": before.isoformat(), "after": invitation.expires_at.isoformat()}, ip=ip)
+    session.commit()
+    return user_detail(session, user)
 
 
 def create_test_account(
@@ -355,7 +442,10 @@ def set_suspended(
     already holds keeps working until it expires. Revoking here is what makes
     "suspended" mean suspended now.
     """
-    user.status = UserStatus.SUSPENDED if suspended else UserStatus.ACTIVE
+    invitation = session.get(BetaInvitation, user.id)
+    user.status = UserStatus.SUSPENDED if suspended else (
+        UserStatus.PENDING if invitation is not None and invitation.accepted_at is None else UserStatus.ACTIVE
+    )
     user.suspended_reason = reason if suspended else None
     user.updated_at = datetime.now(UTC)
     session.add(user)
@@ -449,6 +539,7 @@ def delete_user(session: Session, admin: AdminUser, user: User, ip: str | None) 
             session.add(row)
     session.exec(delete(UserSettings).where(col(UserSettings.user_id) == user.id))
     session.exec(delete(UserSession).where(col(UserSession.user_id) == user.id))
+    session.exec(delete(BetaInvitation).where(col(BetaInvitation.user_id) == user.id))
     session.exec(delete(CreditAccount).where(col(CreditAccount.user_id) == user.id))
 
     log_action(

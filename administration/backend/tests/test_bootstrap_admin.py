@@ -2,7 +2,9 @@
 over HTTP."""
 
 from app.core import database
-from app.models.admin import AdminUser
+from app.models.admin import AdminAuditLog, AdminUser
+from app.models.beta_invitation import BetaInvitation
+from app.models.user import User
 from sqlmodel import Session, select
 
 from admin.auth import verify_password
@@ -51,3 +53,18 @@ def test_a_short_password_or_a_missing_field_writes_nothing(engine, monkeypatch)
     ] is False
     with Session(engine) as session:
         assert session.exec(select(AdminUser)).first() is None
+
+
+def test_iam_can_create_a_named_customer_invitation_without_creating_an_operator(engine, monkeypatch):
+    monkeypatch.setattr(database, "engine", engine)
+    result = lambda_handler({"action": "beta_invitation", "email": "pilot@example.com", "full_name": "Pilot",
+                             "job_limit": 5, "expires_in_days": 7})
+    assert result["ok"] is True
+    assert result["invitation_path"].startswith("/invite/#")
+    with Session(engine) as session:
+        user = session.exec(select(User)).one()
+        invitation = session.get(BetaInvitation, user.id)
+        assert user.monthly_run_quota == 5 and user.status == "pending"
+        assert invitation.accepted_at is None and invitation.token_hash not in str(result)
+        assert session.exec(select(AdminUser)).first() is None
+        assert session.exec(select(AdminAuditLog)).one().detail["channel"] == "iam_bootstrap"

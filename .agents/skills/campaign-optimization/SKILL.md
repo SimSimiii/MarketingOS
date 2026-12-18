@@ -148,8 +148,8 @@ assets and cite saved evidence IDs; model scores alone do not prove improvement.
 
 ### Iteration quality note
 
-At the end of **every completed iteration** — diagnosis, correction, targeted
-tests and required validation checks, followed by a regenerated run when one is
+At the end of **every completed iteration** — diagnosis, correction, any
+validation called for by AGENTS.md, followed by a regenerated run when one is
 needed to assess the change — append a short, reader-friendly quality note to
 `journal.md` and update the matching summary in `state.json`. This is a progress
 report, not a substitute for the sellable-result verdict.
@@ -199,8 +199,8 @@ source evidence, not a model score or an untested claim about actual customer
 willingness to pay. Record the concrete strengths and remaining defects in
 `journal.md` and the verdict in `state.json`.
 Record cause, hypothesis and expected observable change in `journal.md` before
-editing. Change the generator, run targeted tests plus required lint/test checks,
-then regenerate on unchanged inputs. Validate the project on another relevant
+editing. Change the generator and regenerate on unchanged inputs. Group local
+validation as described in AGENTS.md. Validate the project on another relevant
 audience or campaign scenario before claiming general sellability; one good email
 only establishes that case. Update `state.json` with
 conclusions and next action. Stop successfully as soon as the delivered email(s)

@@ -37,6 +37,11 @@ happen on Lambda. It cannot; the doc says why.
 
 ## Commands
 
+Do not run local tests, lint, type checks, or builds automatically after edits
+or after each feature. Group validation at the end of a coherent batch, when
+the user requests it, or when a targeted check is needed to diagnose a specific
+failure. The commands below are references. CodeBuild keeps its normal checks.
+
 All backend commands run from `backend/`. On Windows call `.venv/Scripts/python.exe`
 directly rather than activating the venv.
 
@@ -64,8 +69,8 @@ rewritten), so it buries a real change in an unrelated diff.
 alembic revision --autogenerate -m "what changed"
 ```
 
-The whole test suite is scripted-provider based — over 1,170 tests, no quota
-spent. Run it. `pytest-asyncio` is in strict mode, so an async test needs an explicit
+The test suite uses scripted providers and consumes no model quota.
+`pytest-asyncio` is in strict mode, so an async test needs an explicit
 `@pytest.mark.asyncio`.
 
 ```bash
@@ -94,11 +99,8 @@ npm run dev
 npm run lint && npx tsc --noEmit
 ```
 
-Both are clean as of writing, so anything either one reports is yours.
-
-CodeBuild specs run checks; the frontend has `npm run typecheck` and `npm test`. Run the checks yourself before calling a
-change done. `.claude/launch.json` defines `backend` and `frontend` for the preview tools —
-use those rather than starting servers by hand.
+The frontend also has `npm run typecheck` and `npm test`.
+`.claude/launch.json` defines `backend` and `frontend` for the preview tools.
 
 ### Evaluation
 

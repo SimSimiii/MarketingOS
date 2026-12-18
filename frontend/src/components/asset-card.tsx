@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Link2, PencilLine } from "lucide-react";
 import { toast } from "sonner";
 
@@ -8,11 +8,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ClientReviewPanel } from "@/components/client-review-panel";
+import { ExportEmailButton } from "@/components/export-all-button";
 import { EmailRevisionPanel } from "@/components/email-revision-panel";
 import { RecipientPreview } from "@/components/recipient-preview";
 import { SourceReviewDetails } from "@/components/source-review-details";
 import { cn } from "@/lib/utils";
 import { splitEmail } from "@/lib/email-parts";
+import { recordBetaExport } from "@/lib/beta-export";
 import { deliveryLabels, type DeliveryStatus } from "@/lib/product-progress";
 import type { ApiSchemas } from "@/lib/api-schema";
 import type { AssetType, GeneratedAsset } from "@/lib/types";
@@ -36,15 +38,21 @@ type View = "text" | "html";
 export function AssetCard({
   asset,
   executionId,
+  trackingExecutionId,
   onAssetChange,
   recipientPreview = false,
   deliveryStatus,
+  commercialRationale,
+  shareAllowed = true,
 }: {
   asset: GeneratedAsset;
   executionId?: string;
+  trackingExecutionId?: string;
   onAssetChange?: (asset: GeneratedAsset) => void;
   recipientPreview?: boolean;
   deliveryStatus?: DeliveryStatus;
+  commercialRationale?: ReactNode;
+  shareAllowed?: boolean;
 }) {
   const [adjusting, setAdjusting] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -52,10 +60,16 @@ export function AssetCard({
   const [copied, setCopied] = useState<View | null>(null);
   const [view, setView] = useState<View>("text");
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const adjustPanel = useRef<HTMLDivElement>(null);
+  const sharePanel = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => {
     if (copyTimer.current !== null) clearTimeout(copyTimer.current);
   }, []);
+  useEffect(() => {
+    if (adjusting) adjustPanel.current?.scrollIntoView({ block: "start" });
+    else if (sharing) sharePanel.current?.scrollIntoView({ block: "start" });
+  }, [adjusting, sharing]);
 
   const html = asset.content_html;
 
@@ -64,6 +78,7 @@ export function AssetCard({
     if (!payload) return;
     try {
       await navigator.clipboard.writeText(payload);
+      if (asset.asset_type === "email") recordBetaExport(trackingExecutionId, asset.id, which === "html" ? "copy_html" : "copy_text");
       if (copyTimer.current !== null) clearTimeout(copyTimer.current);
       setCopied(which);
       copyTimer.current = setTimeout(() => setCopied(null), 2000);
@@ -84,14 +99,15 @@ export function AssetCard({
     next_step_limit?: string;
     acquisition_argument?: { proof?: unknown[] };
   } | undefined;
-  const shareable = adjustable && (deliveryStatus === "ready" || deliveryStatus === "ready_with_suggestions")
+  const shareable = adjustable && shareAllowed && asset.asset_metadata?.sequence_review_pending !== true
+    && (deliveryStatus === "ready" || deliveryStatus === "ready_with_suggestions")
     && Boolean(brief?.acquisition_argument?.proof?.length);
 
   return (
     <Card id={`email-${asset.id}`} className="rise scroll-mt-24 hover:ring-violet-400/25">
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
+      <CardHeader className="flex flex-col gap-4">
         <div className="flex min-w-0 flex-1 items-start gap-3.5">
-          {asset.position > 0 && (
+          {asset.position > 0 && !commercialRationale && (
             <span
               className="brand-mark flex size-10 shrink-0 items-center justify-center rounded-xl font-display text-lg text-white tabular-nums"
               aria-hidden="true"
@@ -100,9 +116,9 @@ export function AssetCard({
             </span>
           )}
         <div className="min-w-0 space-y-1.5">
-          <CardTitle className="text-base leading-snug">{asset.title}</CardTitle>
+          <CardTitle className="break-words text-base leading-snug">{commercialRationale ? "Selected email" : asset.title}</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">{ASSET_LABELS[asset.asset_type] ?? asset.asset_type}</Badge>
+            {!commercialRationale && <Badge variant="secondary">{ASSET_LABELS[asset.asset_type] ?? asset.asset_type}</Badge>}
             {deliveryStatus && asset.asset_type === "email" && (
               <Badge variant={deliveryStatus === "correction_required" ? "outline" : "secondary"}>
                 {deliveryLabels[deliveryStatus]}
@@ -115,7 +131,7 @@ export function AssetCard({
               <Badge variant="outline" title="Edited on request after the run; the original is kept">Edited</Badge>
             )}
             {asset.position > 0 && <span className="sr-only">Position {asset.position}</span>}
-            {role && <span className="text-xs text-muted-foreground">{role}</span>}
+            {role && !commercialRationale && <span className="text-xs text-muted-foreground">{role}</span>}
             {/* A channel with a hard length is worth showing the length of. */}
             {typeof asset.asset_metadata?.limit === "number" && (
               <span className="text-xs text-muted-foreground tabular-nums">
@@ -127,20 +143,25 @@ export function AssetCard({
         </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {shareable && (
-            <Button variant={sharing ? "secondary" : "outline"} size="sm" aria-expanded={sharing}
-              onClick={() => setSharing((open) => !open)}>
-              <Link2 aria-hidden="true" /> Share for review
-            </Button>
-          )}
+          <Button variant={copied === view ? "secondary" : "default"} size="sm" onClick={() => copy(view)}>
+            {copied === view ? <Check className="text-emerald-300" aria-hidden="true" /> : <Copy aria-hidden="true" />}
+            {copied === view ? "Copied" : view === "html" ? "Copy HTML" : parts ? "Copy email" : "Copy"}
+          </Button>
+          {asset.asset_type === "email" && <ExportEmailButton asset={asset} executionId={trackingExecutionId} />}
           {adjustable && (
             <Button
-              variant={adjusting ? "secondary" : "ghost"}
+              variant={adjusting ? "secondary" : "outline"}
               size="sm"
               aria-expanded={adjusting}
-              onClick={() => { setRevisionFeedback(""); setAdjusting((open) => !open); }}
+              onClick={() => { setRevisionFeedback(""); setAdjusting((open) => !open); setSharing(false); }}
             >
               <PencilLine aria-hidden="true" /> Adjust
+            </Button>
+          )}
+          {shareable && (
+            <Button variant={sharing ? "secondary" : "outline"} size="sm" aria-expanded={sharing}
+              onClick={() => { setSharing((open) => !open); setAdjusting(false); }}>
+              <Link2 aria-hidden="true" /> Share for review
             </Button>
           )}
           {html && (
@@ -167,32 +188,21 @@ export function AssetCard({
               ))}
             </div>
           )}
-          <Button variant={copied === view ? "secondary" : "outline"} size="sm" onClick={() => copy(view)}>
-            {copied === view ? (
-              <Check className="text-emerald-300" aria-hidden="true" />
-            ) : (
-              <Copy aria-hidden="true" />
-            )}
-            {copied === view ? "Copied" : view === "html" ? "Copy HTML" : parts ? "Copy all" : "Copy"}
-          </Button>
           <span role="status" className="sr-only">{copied ? "Copied to clipboard" : ""}</span>
         </div>
       </CardHeader>
       <CardContent>
         {shareable && sharing && executionId && (
+          <div ref={sharePanel} className="scroll-mt-24">
           <ClientReviewPanel executionId={executionId} asset={asset} onUseFeedback={(feedback) => {
             setRevisionFeedback(feedback);
             setAdjusting(true);
             setSharing(false);
           }} />
-        )}
-        {recipientPreview && parts && (
-          <div className="mb-4">
-            <RecipientPreview key={asset.content} parts={parts} sender={brief?.declared_sender}
-              destination={brief?.next_step_url} nextStep={brief?.next_step_limit}
-              review={review && { ...review, decision: review.display_decision ?? review.decision }} />
           </div>
         )}
+        <div className={cn("grid items-start gap-5", commercialRationale && "xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]")}>
+        <div className="min-w-0 space-y-4">
         {view === "html" && html ? (
           /* `sandbox` with no allow-scripts: the document is ours and carries
            * no script, but it is rendered from model output and a preview
@@ -209,17 +219,17 @@ export function AssetCard({
              with its own copy button, because every sending tool has a field
              for each - copying the whole block meant cutting two lines back
              out of the body after pasting it. */
-          <div className="max-w-[42rem] overflow-hidden rounded-xl bg-black/20 shadow-[inset_0_1px_0_0_oklch(1_0_0/4%)] ring-1 ring-white/[0.07]">
+          <div className="overflow-hidden rounded-xl bg-black/20 shadow-[inset_0_1px_0_0_oklch(1_0_0/4%)] ring-1 ring-white/[0.07]">
             <div className="space-y-2.5 border-b border-hairline bg-white/[0.02] p-4 sm:px-6">
               <CopyField label="Subject" value={parts.subject} emphasis />
               {parts.preview && <CopyField label="Preview" value={parts.preview} />}
             </div>
             <div className="group/body relative">
-              <pre className="whitespace-pre-wrap break-words p-5 font-sans text-[0.9375rem] leading-7 text-foreground/95 sm:px-6 sm:py-6">
+              <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] p-5 pr-10 font-sans text-[0.9375rem] leading-7 text-foreground/95 sm:pl-6 sm:py-6">
                 {parts.body}
               </pre>
               <div className="absolute right-2 top-2">
-                <CopyIconButton value={parts.body} label="Copy the body" />
+                <CopyIconButton value={parts.body} label="Copy the body" onCopied={() => recordBetaExport(trackingExecutionId, asset.id, "copy_body")} />
               </div>
             </div>
           </div>
@@ -231,16 +241,26 @@ export function AssetCard({
             {asset.content}
           </pre>
         )}
-        {parts && review?.approved === true && review.decision && (
-          <details className="mt-4 space-y-3 rounded-md border p-3">
-            <summary className="cursor-pointer text-sm font-medium">Source review for this version</summary>
-            <SourceReviewDetails decision={review.decision} sources={review.sources} />
+        {recipientPreview && parts && (
+          <RecipientPreview key={asset.content} parts={parts} sender={brief?.declared_sender}
+            destination={brief?.next_step_url} nextStep={brief?.next_step_limit}
+            review={review && { ...review, decision: review.display_decision ?? review.decision }} />
+        )}
+        {parts && review?.decision && (
+          <details className="space-y-3 rounded-lg border p-3">
+            <summary className="cursor-pointer text-sm font-medium">Source review for this version{review.approved === true ? " · passed" : " · review needed"}</summary>
+            <SourceReviewDetails decision={review.display_decision ?? review.decision} sources={review.sources} />
           </details>
         )}
         {adjustable && adjusting && executionId && (
+          <div ref={adjustPanel} className="scroll-mt-24">
           <EmailRevisionPanel key={revisionFeedback} executionId={executionId} asset={asset}
             onAssetChange={onAssetChange} initialInstruction={revisionFeedback} />
+          </div>
         )}
+        </div>
+        {commercialRationale}
+        </div>
       </CardContent>
     </Card>
   );
@@ -254,7 +274,7 @@ function CopyField({ label, value, emphasis = false }: { label: string; value: s
       <span className="w-16 shrink-0 pt-0.5 text-[0.625rem] font-medium uppercase tracking-[0.16em] text-muted-foreground">
         {label}
       </span>
-      <p className={emphasis ? "min-w-0 flex-1 text-[0.9375rem] font-semibold" : "min-w-0 flex-1 text-sm text-muted-foreground"}>
+      <p className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", emphasis ? "text-[0.9375rem] font-semibold" : "text-sm text-muted-foreground")}>
         {value}
       </p>
       <CopyIconButton value={value} label={`Copy the ${label.toLowerCase()}`} />
@@ -262,7 +282,7 @@ function CopyField({ label, value, emphasis = false }: { label: string; value: s
   );
 }
 
-function CopyIconButton({ value, label }: { value: string; label: string }) {
+function CopyIconButton({ value, label, onCopied }: { value: string; label: string; onCopied?: () => void }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -272,6 +292,7 @@ function CopyIconButton({ value, label }: { value: string; label: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(value);
+      onCopied?.();
       setCopied(true);
       if (timer.current !== null) clearTimeout(timer.current);
       timer.current = setTimeout(() => setCopied(false), 1500);

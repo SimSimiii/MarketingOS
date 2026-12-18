@@ -75,7 +75,7 @@ export function CampaignDetailView() {
   // that produced something - or the one still going.
   const live = executions.find((run) => run.status === "running" || run.status === "pending");
   const latest = executions.find((run) => run.status === "completed");
-  const paused = !live && executions[0]?.quota_resume_message ? executions[0] : null;
+  const paused = !live && (executions[0]?.resume_message || executions[0]?.quota_resume_message) ? executions[0] : null;
 
   return (
     <div className="space-y-6">
@@ -177,13 +177,13 @@ export function CampaignDetailView() {
           </span>
           <span className="min-w-0 flex-1 basis-56">
             <span className="block text-[0.9375rem] font-semibold">
-              {live ? "A run is in progress" : paused ? "Generation paused by quota" : latest?.delivery_status
+              {live ? "A run is in progress" : paused ? paused.quota_resume_message ? "Generation paused by quota" : "Generation paused" : latest?.delivery_status
                 ? deliveryLabels[latest.delivery_status] : "Latest emails"}
             </span>
             <span className="mt-0.5 block text-xs text-muted-foreground">
               {live
                 ? `Started ${live.started_at ? timeAgo(live.started_at) : "just now"} — open the run and refresh to see its progress.`
-                : paused ? paused.quota_resume_message
+                : paused ? paused.resume_message || paused.quota_resume_message
                 : `Finished ${latest!.completed_at ? timeAgo(latest!.completed_at) : ""}`}
             </span>
           </span>
@@ -305,8 +305,8 @@ export function CampaignDetailView() {
                           <span className="flex size-7 items-center justify-center rounded-lg bg-white/[0.04] text-[0.6875rem] font-medium text-muted-foreground tabular-nums ring-1 ring-white/[0.06]">
                             {executions.length - index}
                           </span>
-                          <StatusBadge status={execution.status} warning={execution.needs_review || Boolean(execution.quota_resume_message)}
-                            label={execution.quota_resume_message ? "Paused by quota"
+                          <StatusBadge status={execution.status} warning={execution.needs_review || Boolean(execution.resume_message || execution.quota_resume_message)}
+                            label={execution.quota_resume_message ? "Paused by quota" : execution.resume_message ? "Paused"
                               : execution.delivery_status ? deliveryLabels[execution.delivery_status] : undefined} />
                           {/* Once per run it is a note, not an alarm - an amber
                               badge on every row turned the table orange. */}

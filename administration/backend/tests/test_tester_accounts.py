@@ -87,3 +87,56 @@ def test_without_the_platform_pepper_the_feature_is_off_rather_than_wrong(
     )
 
     assert response.status_code == 503
+
+
+def test_named_beta_invitation_is_admin_only_and_can_be_reissued_before_acceptance(client, session, sign_in):
+    from app.auth.beta import InvitationError, accept_invitation, pending_invitation
+
+    body = {"email": "Beta@Example.com", "full_name": "Beta Tester", "job_limit": 6, "expires_in_days": 14}
+    endpoint = "/api/users/beta-invitations"
+    assert client.post(endpoint, json=body, headers=sign_in(AdminRole.SUPPORT)).status_code == 403
+    admin = sign_in(AdminRole.ADMIN)
+    first = client.post(endpoint, json=body, headers=admin)
+    assert first.status_code == 201, first.text
+    receipt = first.json()
+    assert receipt["user"]["status"] == "pending"
+    assert receipt["user"]["monthly_run_quota"] == 6
+    token = receipt["invitation_path"].split("#")[1]
+    assert pending_invitation(session, token)[1].email == "beta@example.com"
+    renewed = client.post(endpoint, json=body, headers=admin).json()
+    new_token = renewed["invitation_path"].split("#")[1]
+    session.expire_all()
+    with pytest.raises(InvitationError):
+        pending_invitation(session, token)
+    user = accept_invitation(session, new_token, "a-long-password")
+    session.commit()
+    assert client.post(endpoint, json=body, headers=admin).status_code == 409
+    extended = client.post(f"/api/users/{user.id}/beta-access/extend", json={"expires_in_days": 7}, headers=admin)
+    assert extended.status_code == 200, extended.text
+    assert extended.json()["beta_expires_at"] > renewed["user"]["beta_expires_at"]
+    logs = session.exec(select(AdminAuditLog)).all()
+    assert token not in str([row.detail for row in logs]) and new_token not in str([row.detail for row in logs])
+
+
+def test_back_office_reads_the_beta_response_without_email_content(client, session, sign_in):
+    from datetime import UTC, datetime, timedelta
+
+    from app.models.beta_feedback import BetaFeedback
+    from app.models.beta_invitation import BetaInvitation
+    from app.models.user import User
+
+    now = datetime.now(UTC)
+    user = User(email="pilot-feedback@example.com", password_hash="unused", monthly_run_quota=8)
+    session.add(user)
+    session.flush()
+    session.add(BetaInvitation(user_id=user.id, accepted_at=now - timedelta(days=1), expires_at=now + timedelta(days=7)))
+    session.flush()
+    session.add(BetaFeedback(user_id=user.id, email_version="a" * 64, edited=True,
+                             usability="needs_changes", paid_interest="maybe", improvement="Make the offer clearer."))
+    session.commit()
+    result = client.get(f"/api/users/{user.id}", headers=sign_in(AdminRole.SUPPORT))
+    assert result.status_code == 200, result.text
+    feedback = result.json()["beta_feedback"]
+    assert feedback["improvement"] == "Make the offer clearer."
+    assert feedback["paid_interest"] == "maybe" and feedback["edited"] is True
+    assert "email_version" not in feedback and "content" not in feedback

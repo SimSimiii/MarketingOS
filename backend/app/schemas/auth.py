@@ -44,6 +44,21 @@ class ChangePasswordRequest(_PasswordRules, BaseModel):
     password: str = Field(max_length=4096)
 
 
+class InvitationLookup(BaseModel):
+    token: str = Field(min_length=64, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class InvitationAccept(_PasswordRules, InvitationLookup):
+    password: str = Field(max_length=4096)
+
+
+class InvitationRead(BaseModel):
+    email: str
+    full_name: str | None
+    expires_at: UtcDatetime
+    job_limit: int
+
+
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -58,6 +73,8 @@ class UserRead(BaseModel):
     runs_used: int
     created_at: UtcDatetime
     last_login_at: UtcDatetime | None
+    beta_expires_at: UtcDatetime | None = None
+    beta_accepted_at: UtcDatetime | None = None
 
 
 class TokenResponse(BaseModel):

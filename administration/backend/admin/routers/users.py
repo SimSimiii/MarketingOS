@@ -21,6 +21,9 @@ from .. import service
 from ..auth import CurrentAdminDep, require_role
 from ..db import get_session
 from ..schemas import (
+    BetaAccessExtend,
+    BetaInvitationCreate,
+    BetaInvitationCreated,
     PlanChangeRequest,
     QuotaRequest,
     SuspendRequest,
@@ -65,6 +68,21 @@ def create_test_account(
     """A platform account for a tester. Public signup stays shut; this is
     the way in."""
     return service.create_test_account(session, admin, data, service.client_ip(request))
+
+
+@router.post("/beta-invitations", response_model=BetaInvitationCreated, status_code=status.HTTP_201_CREATED)
+def invite_beta_user(
+    data: BetaInvitationCreate, request: Request, session: SessionDep, admin: AdminWriterDep,
+) -> BetaInvitationCreated:
+    return service.create_beta_invitation(session, admin, data, service.client_ip(request))
+
+
+@router.post("/{user_id}/beta-access/extend", response_model=UserDetail)
+def extend_beta_access(
+    user_id: UUID, data: BetaAccessExtend, request: Request, session: SessionDep, admin: AdminWriterDep,
+) -> UserDetail:
+    return service.extend_beta_access(session, admin, service.get_user_or_404(session, user_id),
+                                      data.expires_in_days, service.client_ip(request))
 
 
 @router.get("/{user_id}", response_model=UserDetail)

@@ -54,6 +54,7 @@ class AdminSettings(BaseSettings):
     #: one feature off and nothing else; the platform's signing secret is still
     #: never here.
     platform_password_pepper: str = ""
+    platform_app_url: str = ""
 
     @property
     def is_production(self) -> bool:

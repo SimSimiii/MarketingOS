@@ -121,6 +121,8 @@ export interface UserSummary {
   runs: number;
   created_at: string;
   last_login_at: string | null;
+  beta_expires_at?: string | null;
+  beta_accepted_at?: string | null;
 }
 
 export interface UserDetail extends UserSummary {
@@ -130,6 +132,67 @@ export interface UserDetail extends UserSummary {
   total_output_tokens: number;
   estimated_cost_usd: number;
   last_run_at: string | null;
+  beta_feedback?: {
+    execution_id: string | null;
+    asset_id: string | null;
+    edited: boolean;
+    usability: "ready_to_use" | "needs_changes" | "would_not_use";
+    improvement: string;
+    paid_interest: "yes" | "maybe" | "no" | "too_early";
+    submitted_at: string;
+  } | null;
+}
+
+export interface BetaTesterProgress {
+  user_id: string;
+  name: string | null;
+  email: string;
+  access: "invited" | "active" | "expired" | "suspended";
+  invited_at: string;
+  accepted_at: string | null;
+  expires_at: string;
+  last_activity_at: string;
+  brand_created_at: string | null;
+  preparation_started_at: string | null;
+  preparation_finished_at: string | null;
+  preparation_state: string;
+  preparation_active_steps: string[];
+  first_email_at: string | null;
+  first_email_state: string;
+  downloads: number;
+  copies: number;
+  first_export_at: string | null;
+  feedback: UserDetail["beta_feedback"];
+  second_campaign_at: string | null;
+  second_campaign_state: string;
+  activation_seconds: number | null;
+  first_email_seconds: number | null;
+  preparation_to_email_seconds: number | null;
+  generation_seconds: number | null;
+  jobs_used: number;
+  job_limit: number;
+  recorded_tokens: number;
+  estimated_model_cost_usd: number | null;
+  missing_cost_receipts: number;
+}
+
+export interface BetaTracking {
+  updated_at: string;
+  testers: BetaTesterProgress[];
+}
+
+export type SupportStatus = "open" | "resolved";
+
+export interface SupportRequest {
+  id: string;
+  user_id: string;
+  name: string | null;
+  email: string;
+  category: "problem" | "access" | "data" | "deletion" | "question";
+  message: string;
+  status: SupportStatus;
+  created_at: string;
+  resolved_at: string | null;
 }
 
 export interface Overview {
@@ -182,6 +245,14 @@ export const api = {
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
 
   overview: () => request<Overview>("/api/overview"),
+  betaTracking: () => request<BetaTracking>("/api/beta-tracking"),
+  supportRequests: (status: SupportStatus | "", offset: number, limit: number) => {
+    const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+    if (status) query.set("status", status);
+    return request<{ items: SupportRequest[]; total: number }>(`/api/support-requests?${query}`);
+  },
+  updateSupportRequest: (id: string, status: SupportStatus) =>
+    request<SupportRequest>(`/api/support-requests/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
   timeseries: (metric: string, days = 30) =>
     request<{ metric: string; days: number; series: TimeseriesPoint[] }>(
       `/api/stats/timeseries?metric=${metric}&days=${days}`,
@@ -219,6 +290,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  inviteBeta: (body: { email: string; full_name: string; company_name?: string; job_limit: number; expires_in_days: number }) =>
+    request<{ user: UserDetail; invitation_path: string; invitation_url: string | null }>("/api/users/beta-invitations", {
+      method: "POST", body: JSON.stringify(body),
+    }),
+  extendBeta: (id: string, days: number) => request<UserDetail>(`/api/users/${id}/beta-access/extend`, {
+    method: "POST", body: JSON.stringify({ expires_in_days: days }),
+  }),
   getUser: (id: string) => request<UserDetail>(`/api/users/${id}`),
   getWorkspace: (id: string) => request<Workspace>(`/api/users/${id}/workspace`),
   changePlan: (

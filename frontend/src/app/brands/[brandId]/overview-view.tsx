@@ -38,7 +38,7 @@ export function BrandOverviewView() {
     api.getMarket(brandId).catch(nullIfMissing),
     api.listBrandCampaigns(brandId),
     api.getBrand(brandId),
-    api.getMarketJob(brandId),
+    api.getMarketJob(brandId, "first_campaign"),
     api.getLatestDraftReview(brandId).catch(() => null),
     api.getCampaignPreferences(brandId).catch(() => null),
   ]);
@@ -55,10 +55,18 @@ export function BrandOverviewView() {
   const ours = campaigns.filter((campaign) => campaign.brand_id === brandId);
   const rivals = market?.rivals.filter((rival) => !rival.muted) ?? [];
   const product = brand.product_offer;
+  const firstCampaign = (product || ours.length === 0 || job?.kind === "first_campaign") && (
+    <FirstCampaignCard key={`first-campaign:${brandId}`} brandId={brandId}
+      productUrl={product?.url}
+      hasCampaigns={ours.length > 0}
+      defaults={defaults}
+      initialJob={job?.kind === "first_campaign" ? job : null} />
+  );
 
   return (
     <div className="space-y-6">
       <BrandSectionHeader title="Overview" description={product ? "Review the evidence, buyers and alternatives for this product." : "Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns."} actions={<BrandReportDialog brandId={brandId} />} />
+      {!product && firstCampaign}
       {!product && <Card>
         <CardHeader><CardTitle>Promote this offer</CardTitle></CardHeader>
         <CardContent>
@@ -68,13 +76,7 @@ export function BrandOverviewView() {
       </Card>}
       {!product && <ProductOffersCard brandId={brandId} />}
       {product && <ProductProfile product={product} base={base} sourceReview={sourceReview} />}
-      {(product || ours.length === 0 || job?.kind === "first_campaign") && (
-        <FirstCampaignCard key={`first-campaign:${brandId}`} brandId={brandId}
-          productUrl={product?.url}
-          hasCampaigns={ours.length > 0}
-          defaults={defaults}
-          initialJob={job?.kind === "first_campaign" ? job : null} />
-      )}
+      {product && firstCampaign}
       {defaults && <BrandCampaignDefaults key={brandId} brandId={brandId} defaults={defaults} />}
       {base !== null && <DraftReviewCard key={`draft-review:${brandId}`} brandId={brandId} initialJob={review} />}
       <div className="rise-stagger grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">

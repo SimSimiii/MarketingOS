@@ -210,6 +210,7 @@ class ModelSession:
         self.completed_responses: dict[str, list[str]] | None = {} if replay is not None else None
         self.quota_message: str | None = None
         self.quota_role: str | None = None
+        self.interrupted_role: str | None = None
         from app.core.config import get_settings
 
         self._credit_meter = None
@@ -482,6 +483,7 @@ class ModelSession:
         try:
             response = await self._send(request, role, model)
         except ProviderError as exc:
+            self.interrupted_role = role
             if isinstance(exc.__cause__, ProviderCallError) and exc.__cause__.quota_exhausted:
                 self.quota_message = exc.__cause__.user_message or "Try again after the model quota resets."
                 self.quota_role = role

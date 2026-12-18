@@ -293,6 +293,50 @@ class RadarEventRead(BaseModel):
     seen_at: datetime | None
 
 
+class FirstCampaignOfferEvidence(BaseModel):
+    id: str
+    quote: str
+    source: str
+
+
+class FirstCampaignOfferReview(BaseModel):
+    fingerprint: str
+    description: str
+    evidence: list[FirstCampaignOfferEvidence] = Field(default_factory=list)
+    has_documented_action: bool = False
+
+
+class FirstCampaignAudienceChoice(BaseModel):
+    name: str
+    situation: str = ""
+    need: str = ""
+    reasons: list[str] = Field(default_factory=list)
+    readiness: Literal["verified_fit", "exploratory", "needs_research"]
+    added_by: Literal["cartographer", "user"] = "cartographer"
+
+
+class FirstCampaignAudienceReview(BaseModel):
+    fingerprint: str
+    recommended: str | None = None
+    reason: str = ""
+    choices: list[FirstCampaignAudienceChoice] = Field(default_factory=list)
+
+
+class FirstCampaignDiscoveries(BaseModel):
+    source_count: int | None = None
+    source_names: list[str] = Field(default_factory=list)
+    offer_description: str = ""
+    evidence_count: int | None = None
+    offer_excerpt: FirstCampaignOfferEvidence | None = None
+    competitor_count: int | None = None
+    competitors: list[str] = Field(default_factory=list)
+    audience_count: int | None = None
+    audiences: list[str] = Field(default_factory=list)
+    checked_audience: str = ""
+    fit: Literal["verified_fit", "exploratory", "needs_evidence"] | None = None
+    fit_reason: str = ""
+
+
 class JobStatusRead(BaseModel):
     kind: str
     state: str
@@ -317,11 +361,19 @@ class JobStatusRead(BaseModel):
     campaign_id: UUID | None = None
     audience: str = ""
     objective: str = ""
+    sender_name: str = ""
     preparation_steps: dict[str, Literal["running", "ready", "reused", "needs_input"]] = Field(
         default_factory=dict,
     )
     audience_attempt: int = 0
     audience_draft: AudienceDraftSuggestion | None = None
+    review_offer_first: bool = False
+    offer_review: FirstCampaignOfferReview | None = None
+    offer_focus: str = ""
+    audience_review: FirstCampaignAudienceReview | None = None
+    selected_audience: str = ""
+    offer_page_url: str | None = None
+    discoveries: FirstCampaignDiscoveries | None = None
 
     @field_serializer("input_tokens", "output_tokens", "cache_read_tokens")
     def hide_tokens(self, value: int) -> int:
@@ -336,11 +388,30 @@ class FirstCampaignRequest(BaseModel):
     objective: str = Field(min_length=10, max_length=2000)
     offer_page_url: HttpUrl | None = None
     sender_name: str = Field(default="", max_length=256)
+    review_offer_first: bool = False
+    confirmed_offer: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    offer_focus: str = Field(default="", max_length=600)
+    confirmed_audience_review: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    selected_audience: str = Field(default="", max_length=1000)
+    custom_audience: "UserAudienceRequest | None" = None
+    revisit_offer: bool = False
+    resume_preparation: bool = False
 
-    @field_validator("objective", mode="before")
+    @field_validator("objective", "offer_focus", "selected_audience", mode="before")
     @classmethod
     def strip_objective(cls, value: str) -> str:
         return value.strip() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def check_audience_choice(self):
+        if self.resume_preparation and (self.confirmed_offer or self.confirmed_audience_review):
+            raise ValueError("Resume the saved preparation or confirm a review.")
+        if self.confirmed_audience_review:
+            if sum((bool(self.selected_audience), self.custom_audience is not None, self.revisit_offer)) != 1 or self.confirmed_offer:
+                raise ValueError("Choose exactly one audience or return to the offer review.")
+        elif self.selected_audience or self.custom_audience or self.revisit_offer:
+            raise ValueError("Open the audience recommendation before selecting an audience.")
+        return self
 
 
 class ScanRequest(BaseModel):

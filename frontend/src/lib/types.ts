@@ -485,6 +485,8 @@ export interface CampaignExecution {
   delivery_status?: "ready" | "ready_with_suggestions" | "correction_required" | null;
   quota_resume_message?: string | null;
   quota_resume_role?: string | null;
+  resume_message?: string | null;
+  resume_role?: string | null;
   id: string;
   campaign_id: string;
   status: ExecutionStatus;
@@ -514,6 +516,7 @@ export interface CampaignExecutionDetail extends CampaignExecution {
 }
 
 export interface CampaignResult extends CampaignExecutionDetail {
+  commercial_sources?: Schemas["CampaignCommercialSources"];
   result: Record<string, unknown> | null;
 }
 
@@ -853,6 +856,7 @@ export interface ExecutionTimeline {
   events: LiveExecutionEvent[];
   last_event_id: number;
   is_running: boolean;
+  status?: ExecutionStatus | null;
 }
 
 // --------------------------------------------------------------------- market
@@ -1234,6 +1238,7 @@ export interface MapOptions {
   geography: string;
   language: string;
   exclusions: string;
+  offer_focus?: string;
   objective: "customers" | "partners" | "both";
   mode: "refresh" | "explore" | "reassess";
 }
@@ -1677,9 +1682,17 @@ export interface MarketJob {
   campaign_id?: string | null;
   audience?: string;
   objective?: string;
+  sender_name?: string;
   preparation_steps?: import("./api-schema").ApiSchemas["JobStatusRead"]["preparation_steps"];
   audience_attempt?: number;
   audience_draft?: import("./api-schema").ApiSchemas["AudienceDraftSuggestion"] | null;
+  review_offer_first?: boolean;
+  offer_review?: import("./api-schema").ApiSchemas["FirstCampaignOfferReview"] | null;
+  offer_focus?: string;
+  audience_review?: import("./api-schema").ApiSchemas["FirstCampaignAudienceReview"] | null;
+  selected_audience?: string;
+  offer_page_url?: string | null;
+  discoveries?: import("./api-schema").ApiSchemas["FirstCampaignDiscoveries"] | null;
 }
 export interface CompilationStatus {
   state: "idle" | "running" | "completed" | "failed";
@@ -1720,6 +1733,8 @@ export interface Account {
   runs_used: number;
   created_at: string;
   last_login_at: string | null;
+  beta_expires_at?: string | null;
+  beta_accepted_at?: string | null;
 }
 
 /** What the sign-in page needs before anybody has a token: whether this

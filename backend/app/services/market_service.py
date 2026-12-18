@@ -128,6 +128,11 @@ from app.runtime.exceptions import CapabilityUnavailableError, ModelRuntimeError
 from app.runtime.model_session import ModelSession, RoleCall
 from app.runtime.prompt_engine import get_prompt_engine
 from app.runtime.work_limits import WorkLimitError, admitted_job
+from app.schemas.market import (
+    FirstCampaignAudienceReview,
+    FirstCampaignDiscoveries,
+    FirstCampaignOfferReview,
+)
 
 logger = logging.getLogger("marketingos.market")
 
@@ -186,6 +191,16 @@ class JobStatus:
     )
     audience_attempt: int = 0
     audience_draft: AudienceDraftSuggestion | None = None
+    review_offer_first: bool = False
+    offer_review: FirstCampaignOfferReview | None = None
+    offer_focus: str = ""
+    sender_name: str = ""
+    audience_review: FirstCampaignAudienceReview | None = None
+    selected_audience: str = ""
+    approved_offer: str = ""
+    continuation_charged: bool = False
+    offer_page_url: str | None = None
+    discoveries: FirstCampaignDiscoveries | None = None
 
     def say(self, message: str) -> None:
         self.message = message
@@ -268,6 +283,19 @@ def job_for(brand_id: UUID) -> JobStatus | None:
     if background_jobs.enabled():
         return background_jobs.latest("market", brand_id).get(brand_id)
     return _jobs.get(brand_id)
+
+
+def first_campaign_job_for(brand_id: UUID, engine: Engine) -> JobStatus | None:
+    from app.orchestration import background_jobs
+
+    if background_jobs.enabled():
+        return background_jobs.latest(
+            "market", brand_id, action="launch_first_campaign", db_engine=engine,
+        ).get(brand_id)
+    current = _jobs.get(brand_id)
+    if current and current.kind == "first_campaign":
+        return current
+    return background_jobs.latest_local_preparation(engine, brand_id)
 
 
 def all_jobs() -> list[JobStatus]:
@@ -637,7 +665,11 @@ class MarketService:
     def launch_first_campaign(
         self, brand: Brand, provider: AIProvider, engine: Engine, objective: str,
         offer_page_url: str | None = None, sender_name: str = "",
+        *, review_offer_first: bool = False, confirmed_offer: str | None = None,
+        offer_focus: str = "", resume_from: str | None = None, selected_audience: str = "",
     ) -> JobStatus:
+        from app.orchestration import background_jobs
+        from app.runtime.work_limits import Reservation, current_work
         from app.services.first_campaign import prepare_first_campaign
         from app.services.knowledge_compilation import job_for as compilation_for
 
@@ -646,10 +678,20 @@ class MarketService:
         if compiling and compiling.state == "running":
             raise MarketError("Wait for the current knowledge compilation to finish.")
         status = JobStatus(kind="first_campaign", brand_id=brand.id, brand_name=brand.name,
-                           objective=objective)
+                           objective=objective, review_offer_first=review_offer_first,
+                           offer_focus=offer_focus, sender_name=sender_name,
+                           selected_audience=selected_audience, approved_offer=confirmed_offer or "",
+                           continuation_charged=resume_from is not None, offer_page_url=offer_page_url)
         status.say("Preparing your first campaign")
+        # The distributed worker already persists its own BackgroundJob.
+        local_id = (background_jobs.create_local_preparation(engine, brand, status)
+                    if isinstance(current_work.get(), Reservation) else None)
         _jobs[brand.id] = status
-        _spawn(prepare_first_campaign(brand.id, provider, engine, status, objective, offer_page_url, sender_name))
+        work = prepare_first_campaign(
+            brand.id, provider, engine, status, objective, offer_page_url, sender_name,
+            confirmed_offer=confirmed_offer,
+        )
+        _spawn(background_jobs.track_local_preparation(engine, local_id, status, work) if local_id else work)
         return status
 
     @admitted_job

@@ -1,492 +1,304 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>MarketingOS — acquisition email built on your evidence</title>
-<meta name="description" content="MarketingOS researches your offer and audience, plans one acquisition email, and reviews its claims against your sources before export." />
-<meta name="theme-color" content="#111013" />
-<link rel="canonical" href="https://orqagent.com/" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141118">
+  <title>MarketingOS | Find a reason to buy, then write the email</title>
+  <meta name="description" content="Start with your website. MarketingOS recommends who to reach and why they might buy, then prepares one acquisition email checked against your sources.">
+  <link rel="canonical" href="https://orqagent.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="MarketingOS | Find a reason to buy, then write the email">
+  <meta property="og:description" content="Get a suggested audience, a selling argument with evidence, and one acquisition email for your business.">
+  <meta property="og:url" content="https://orqagent.com/">
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #141118;
+      --surface: #1d1924;
+      --text: #faf6f1;
+      --muted: #c3bacb;
+      --accent: #d3baff;
+      --ink: #211629;
+      --line: #ffffff24;
+      --page: 74rem;
+      --display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    }
 
-<meta property="og:type" content="website" />
-<meta property="og:title" content="MarketingOS — acquisition email built on your evidence" />
-<meta property="og:description" content="Turn your offer, audience research and source evidence into one acquisition email, with an independent AI source review and optional revisions." />
-<meta property="og:url" content="https://orqagent.com/" />
-<meta name="twitter:card" content="summary_large_image" />
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 2rem; }
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--text);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
 
-<!--
-  One static HTML page with the original email export as a download.
-  The palette is lifted from the product's own dark theme (frontend
-  globals.css) so the console does not feel like a different company.
+    a { color: inherit; text-underline-offset: .24em; }
+    :focus-visible { outline: 2px solid #aa7cf4; outline-offset: 5px; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2 { font-family: var(--display); font-weight: 400; line-height: 1.05; letter-spacing: -.042em; }
+    h2 { font-size: clamp(2.35rem, 5vw, 3.8rem); max-width: 20ch; }
+    h3 { font-size: 1.145rem; line-height: 1.3; }
+    p + p { margin-top: .8rem; }
+    .wrap { width: min(var(--page), calc(100% - clamp(2.25rem, 8vw, 7rem))); margin-inline: auto; }
+    .skip { position: absolute; z-index: 1; left: 1rem; top: 1rem; transform: translateY(-160%); }
+    .skip:focus { transform: none; }
+    .label { font-size: .73rem; font-weight: 650; letter-spacing: .13em; text-transform: uppercase; }
+    .subtle { color: var(--muted); }
 
-  CONSOLE_APP_URL is substituted at deploy time by buildspec.yml.
--->
-<style>
-  :root {
-    --bg: oklch(0.145 0.009 285);
-    --surface: oklch(0.195 0.012 285);
-    --surface-2: oklch(0.17 0.012 285);
-    --text: oklch(0.965 0.005 292);
-    --muted: oklch(0.72 0.015 292);
-    --violet: oklch(0.606 0.25 292.717);
-    --violet-soft: oklch(0.702 0.183 293.541);
-    --line: oklch(1 0 0 / 10%);
-    --radius: 0.75rem;
-    --measure: 68ch;
-    color-scheme: dark;
-  }
+    .site-header {
+      min-height: 5.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: inline-flex; gap: .65rem; align-items: center; font-weight: 700; text-decoration: none; }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 1.9rem;
+      height: 1.9rem;
+      color: var(--ink);
+      background: var(--accent);
+      border-radius: .55rem;
+      font-size: .9rem;
+    }
+    .brand span:last-child span { color: var(--accent); }
+    .nav { display: flex; align-items: center; flex-wrap: wrap; gap: clamp(.85rem, 3vw, 2rem); }
+    .nav a { font-size: .875rem; text-decoration: none; }
+    .nav a:hover { text-decoration: underline; }
 
-  *, *::before, *::after { box-sizing: border-box; }
+    .hero {
+      background: radial-gradient(ellipse at 86% 28%, #342341 0%, transparent 58%);
+    }
+    .hero-inner {
+      display: grid;
+      grid-template-columns: minmax(0, 1.14fr) minmax(0, .86fr);
+      align-items: center;
+      gap: clamp(2rem, 6vw, 6rem);
+      padding-block: clamp(3.75rem, 8vw, 7.5rem);
+    }
+    .hero .label { color: var(--accent); }
+    h1 { margin-top: 1.15rem; max-width: 13ch; font-size: clamp(3.5rem, 7.1vw, 6.35rem); }
+    h1 em, .closing h2 em { color: var(--accent); font-weight: inherit; }
+    .intro { margin-top: 1.5rem; max-width: 46ch; color: var(--muted); font-size: clamp(1.05rem, 1.55vw, 1.24rem); }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem 1.2rem; margin-top: 1.8rem; }
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: .8rem;
+      min-height: 3rem;
+      padding: .62rem 1.08rem;
+      border-radius: .62rem;
+      background: var(--accent);
+      color: var(--ink);
+      font-weight: 700;
+      font-size: .9rem;
+      text-decoration: none;
+    }
+    .button:hover { background: #e4d3ff; }
+    .invite-note { margin-top: .85rem; font-size: .85rem; color: var(--muted); }
 
-  html { scroll-behavior: smooth; }
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
-  }
+    .deliverable {
+      border: 1px solid #efe3fa;
+      border-radius: 1.15rem;
+      padding: clamp(1.35rem, 3.2vw, 2.4rem);
+      background: #f5edef;
+      color: #281d2d;
+      box-shadow: .6rem .65rem 0 #ffffff0f, 0 1.25rem 3.5rem #0005;
+    }
+    .deliverable .label { color: #6a4b80; }
+    .deliverable h2 { margin-top: .55rem; font-size: clamp(2rem, 4vw, 3rem); max-width: 13ch; }
+    .deliverable dl { margin: 1.35rem 0 0; }
+    .deliverable dl > div { border-top: 1px solid #33234325; padding: .8rem 0; }
+    .deliverable dl > div:last-child { padding-bottom: 0; }
+    .deliverable dt { font-weight: 700; }
+    .deliverable dd { margin: .15rem 0 0; color: #584760; font-size: .9rem; }
 
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 400 clamp(1rem, 0.96rem + 0.2vw, 1.0625rem)/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    text-rendering: optimizeLegibility;
-  }
+    .section { border-top: 1px solid var(--line); padding-block: clamp(3.25rem, 7vw, 6.1rem); }
+    .section-copy { margin-top: 1rem; max-width: 56ch; color: var(--muted); }
+    .steps { display: grid; grid-template-columns: repeat(3, 1fr); list-style: none; padding: 0; margin: 2rem 0 0; gap: 1rem; }
+    .steps li { background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; }
+    .steps span { display: block; color: var(--accent); margin-bottom: .95rem; }
+    .steps p { margin-top: .5rem; color: var(--muted); font-size: .93rem; }
 
-  /* A single violet wash behind the fold. Cheap, and it stops the page from
-     reading as a text file on a dark background. */
-  body::before {
-    content: "";
-    position: fixed;
-    inset: 0 0 auto 0;
-    height: 70vh;
-    background:
-      radial-gradient(60rem 32rem at 18% -12%, oklch(0.606 0.25 292.717 / 0.20), transparent 62%),
-      radial-gradient(48rem 28rem at 88% -18%, oklch(0.702 0.183 293.541 / 0.13), transparent 60%);
-    pointer-events: none;
-    z-index: 0;
-  }
+    .two-column {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: clamp(1.4rem, 7vw, 6rem);
+    }
+    .checks { margin: 0; }
+    .checks > div { border-top: 1px solid var(--line); padding-block: .9rem; }
+    .checks > div:first-child { border-top: 0; padding-top: 0; }
+    .checks dt { font-weight: 700; }
+    .checks dd { margin: .3rem 0 0; color: var(--muted); }
+    .faq details { border-top: 1px solid var(--line); padding-block: .9rem; }
+    .faq details:last-child { border-bottom: 1px solid var(--line); }
+    .faq summary { cursor: pointer; font-weight: 650; }
+    .faq p { margin: .45rem 0 0 1.1rem; max-width: 55ch; color: var(--muted); }
+    .closing {
+      border: 1px solid #8e6db466;
+      border-radius: 1rem;
+      background: linear-gradient(125deg, #30223d, #211a2a 76%);
+      padding: clamp(1.55rem, 5vw, 3.3rem);
+    }
+    .closing .actions p { margin: 0; }
+    .closing .actions a:not(.button) { color: var(--accent); }
+    .footer { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: .75rem 1.5rem; border-top: 1px solid var(--line); padding-block: 1.5rem 2.4rem; color: var(--muted); }
 
-  .wrap { position: relative; z-index: 1; width: min(70rem, 100% - 2.5rem); margin-inline: auto; }
-
-  a { color: var(--violet-soft); text-underline-offset: 0.2em; }
-  a:focus-visible, button:focus-visible, summary:focus-visible {
-    outline: 2px solid var(--violet-soft);
-    outline-offset: 3px;
-    border-radius: 6px;
-  }
-
-  .skip {
-    position: absolute; left: -9999px;
-    background: var(--violet); color: #fff; padding: 0.75rem 1rem; border-radius: 8px; z-index: 10;
-  }
-  .skip:focus { left: 1rem; top: 1rem; }
-
-  /* ── Header ─────────────────────────────────────────────────────────── */
-  header { padding-block: 1.5rem; }
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-  .brand { display: inline-flex; align-items: center; gap: 0.65rem; font-weight: 650; letter-spacing: -0.02em; font-size: 1.0625rem; color: var(--text); text-decoration: none; }
-  .mark {
-    display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 0.6rem;
-    background: oklch(0.606 0.25 292.717 / 0.16);
-    border: 1px solid oklch(0.606 0.25 292.717 / 0.35);
-  }
-  .wordmark span { color: var(--violet-soft); }
-  .bar nav { display: flex; align-items: center; gap: 1.5rem; }
-  .bar nav a { color: var(--muted); text-decoration: none; font-size: 0.9375rem; }
-  .bar nav a:hover { color: var(--text); }
-  @media (max-width: 44rem) { .bar nav .hide-sm { display: none; } }
-
-  .btn {
-    display: inline-flex; align-items: center; gap: 0.5rem;
-    padding: 0.7rem 1.15rem; border-radius: 0.65rem;
-    font-weight: 560; font-size: 0.9375rem; text-decoration: none;
-    border: 1px solid transparent; transition: background-color 120ms ease, border-color 120ms ease;
-    white-space: nowrap;
-  }
-  .btn-primary { background: var(--violet); color: #fff; }
-  .btn-primary:hover { background: oklch(0.66 0.24 292.717); }
-  .btn-ghost { border-color: var(--line); color: var(--text); background: oklch(1 0 0 / 3%); }
-  .btn-ghost:hover { border-color: oklch(0.606 0.25 292.717 / 0.45); }
-
-  /* ── Hero ───────────────────────────────────────────────────────────── */
-  .hero { padding-block: clamp(3.5rem, 2rem + 7vw, 7rem) clamp(3rem, 2rem + 4vw, 5rem); }
-  .eyebrow {
-    display: inline-flex; align-items: center; gap: 0.5rem;
-    font-size: 0.8125rem; letter-spacing: 0.02em; color: var(--violet-soft);
-    background: oklch(0.606 0.25 292.717 / 0.12);
-    border: 1px solid oklch(0.606 0.25 292.717 / 0.28);
-    padding: 0.35rem 0.75rem; border-radius: 999px;
-  }
-  h1 {
-    margin: 1.5rem 0 0;
-    font-size: clamp(2.25rem, 1.4rem + 3.6vw, 4rem);
-    line-height: 1.06; letter-spacing: -0.035em; font-weight: 660;
-    max-width: 20ch;
-  }
-  h1 em { font-style: normal; color: var(--violet-soft); }
-  .lede { margin: 1.5rem 0 0; max-width: var(--measure); color: var(--muted); font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.1875rem); }
-  .cta { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2.25rem; }
-  .cta-note { margin: 1rem 0 0; font-size: 0.875rem; color: var(--muted); }
-  .example-grid { display: grid; gap: 1rem; align-items: start; margin-top: 1.5rem; }
-  @media (min-width: 52rem) {
-    .example-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-  }
-  .example-mail, .example-context { min-width: 0; overflow-wrap: anywhere; }
-  .example-mail h3 { font-size: 1.35rem; line-height: 1.3; }
-  .example-mail .preview-text { color: var(--muted); font-size: .9375rem; }
-  .example-mail .email-body { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: .25rem; }
-  .example-context dl { margin: 0 0 1.5rem; }
-  .example-context dt { margin-top: .75rem; color: var(--muted); font-size: .875rem; }
-  .example-context dd { margin: .15rem 0 0; }
-  .example-context details { border-top: 1px solid var(--line); padding-block: .8rem; }
-  .example-context summary { cursor: pointer; color: var(--violet-soft); }
-  .example-context blockquote { margin: .75rem 0 .5rem; border-left: 2px solid var(--violet-soft); padding-left: 1rem; }
-
-  /* ── Sections ───────────────────────────────────────────────────────── */
-  section { padding-block: clamp(3rem, 2rem + 4vw, 5.5rem); }
-  .section-head { max-width: var(--measure); }
-  h2 {
-    margin: 0; font-size: clamp(1.65rem, 1.3rem + 1.5vw, 2.25rem);
-    line-height: 1.15; letter-spacing: -0.025em; font-weight: 640;
-  }
-  h2 + p { margin: 1rem 0 0; color: var(--muted); }
-  h3 { margin: 0 0 0.5rem; font-size: 1.0625rem; font-weight: 600; letter-spacing: -0.01em; }
-  h3 + p { margin: 0; color: var(--muted); font-size: 0.9375rem; }
-
-  .rule { border: 0; border-top: 1px solid var(--line); margin: 0; }
-
-  .grid { display: grid; gap: 1rem; margin-top: 2.5rem; }
-  @media (min-width: 52rem) { .grid-3 { grid-template-columns: repeat(3, 1fr); } }
-  @media (min-width: 44rem) { .grid-2 { grid-template-columns: repeat(2, 1fr); } }
-
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 1.5rem;
-  }
-
-  /* ── Pipeline ───────────────────────────────────────────────────────── */
-  ol.steps { list-style: none; counter-reset: step; margin: 2.5rem 0 0; padding: 0; display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-  ol.steps li { counter-increment: step; background: var(--surface-2); padding: 1.5rem; display: grid; gap: 0.35rem; grid-template-columns: 2.25rem 1fr; align-items: start; }
-  ol.steps li::before {
-    content: counter(step);
-    grid-row: 1 / span 2;
-    display: grid; place-items: center;
-    width: 1.75rem; height: 1.75rem; border-radius: 999px;
-    font-size: 0.8125rem; font-weight: 600; color: var(--violet-soft);
-    background: oklch(0.606 0.25 292.717 / 0.14);
-    border: 1px solid oklch(0.606 0.25 292.717 / 0.3);
-  }
-  ol.steps h3, ol.steps p { grid-column: 2; }
-
-  /* ── Proof strip ────────────────────────────────────────────────────── */
-  .strip { display: grid; gap: 1px; background: var(--line); border-block: 1px solid var(--line); }
-  @media (min-width: 44rem) { .strip { grid-template-columns: repeat(3, 1fr); } }
-  .strip div { background: var(--bg); padding: 1.75rem 1.5rem; }
-  .strip dt { font-size: 0.8125rem; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
-  .strip dd { margin: 0.4rem 0 0; font-size: 1.0625rem; }
-
-  /* ── Honest limits ──────────────────────────────────────────────────── */
-  ul.plain { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; gap: 0.85rem; max-width: var(--measure); }
-  ul.plain li { padding-left: 1.6rem; position: relative; color: var(--muted); }
-  ul.plain li::before {
-    content: ""; position: absolute; left: 0; top: 0.6em;
-    width: 0.5rem; height: 0.5rem; border-radius: 999px; background: var(--violet);
-  }
-  ul.plain strong { color: var(--text); font-weight: 560; }
-
-  /* ── Closing CTA ────────────────────────────────────────────────────── */
-  .final {
-    background: linear-gradient(160deg, oklch(0.606 0.25 292.717 / 0.16), oklch(0.195 0.012 285)) ;
-    border: 1px solid oklch(0.606 0.25 292.717 / 0.3);
-    border-radius: 1rem;
-    padding: clamp(2rem, 1.4rem + 3vw, 3.5rem);
-    text-align: center;
-  }
-  .final h2 { max-width: 24ch; margin-inline: auto; }
-  .final p { margin: 1rem auto 0; max-width: 52ch; color: var(--muted); }
-  .final .cta { justify-content: center; }
-
-  footer { padding-block: 2.5rem 3.5rem; color: var(--muted); font-size: 0.875rem; }
-  .foot { display: flex; flex-wrap: wrap; gap: 1rem 1.75rem; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 2rem; }
-  .foot nav { display: flex; flex-wrap: wrap; gap: 1.25rem; }
-  .foot a { color: var(--muted); text-decoration: none; }
-  .foot a:hover { color: var(--text); }
-</style>
+    @media (max-width: 49rem) {
+      .hero-inner, .two-column { grid-template-columns: minmax(0, 1fr); }
+      h1 { font-size: clamp(3.1rem, 10.1vw, 5.1rem); }
+      .deliverable { max-width: 34rem; }
+    }
+    @media (max-width: 35rem) {
+      .site-header { min-height: 4.2rem; }
+      .nav .optional { display: none; }
+      .steps { grid-template-columns: 1fr; }
+    }
+  </style>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
-
-<div class="wrap">
-  <header>
-    <div class="bar">
-      <a class="brand" href="/">
-        <span class="mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(0.702 0.183 293.541)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
-        </span>
-        <span class="wordmark">Marketing<span>OS</span></span>
-      </a>
-      <nav aria-label="Primary">
-        <a class="hide-sm" href="#how">How it works</a>
-        <a class="hide-sm" href="#checks">The checks</a>
-        <a class="hide-sm" href="#limits">What it is not</a>
-        <a class="btn btn-primary" href="CONSOLE_APP_URL/login">Sign in</a>
-      </nav>
-    </div>
+  <a class="skip button" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">✦</span>
+      <span>Marketing<span>OS</span></span>
+    </a>
+    <nav class="nav" aria-label="Main navigation">
+      <a class="optional" href="#how">How it works</a>
+      <a class="optional" href="#limits">FAQ</a>
+      <a href="CONSOLE_APP_URL/login/">Sign in</a>
+    </nav>
   </header>
-</div>
 
-<main id="main">
-  <div class="wrap">
+  <main id="main">
     <div class="hero">
-      <p class="eyebrow">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
-        From product evidence to a reason to buy
-      </p>
-      <h1>A clear reason to buy. <em>Backed</em> by your sources.</h1>
-      <p class="lede">
-        MarketingOS studies your offer, audience and competitors to find a supported
-        reason for a new customer to act. It plans and writes one English acquisition
-        email, then uses a separate AI to review its claims against your sources.
-        Review it, request an adjustment, and export the version you choose.
-      </p>
-      <div class="cta">
-        <a class="btn btn-primary" href="#example">See an example email</a>
-        <a class="btn btn-ghost" href="CONSOLE_APP_URL/login">Open the console</a>
-      </div>
-      <p class="cta-note">Invite-only while we are in testing. Sign in with the account you were given.</p>
-    </div>
-  </div>
-
-  <!-- Email and evidence from docs/reviews/sweetseat-guided-audience-2026-12-13.md. -->
-  <section class="wrap" aria-labelledby="example">
-    <h2 id="example" tabindex="-1">An exported email you can check</h2>
-    <p>MarketingOS prepared this example using SweetSeat’s public website. It was generated, reviewed against its sources, and exported during an internal test. The email was never sent.</p>
-    <div class="example-grid">
-      <article class="card example-mail" aria-labelledby="example-subject">
-        <h3 id="example-subject">Treating milk odor in car seats</h3>
-        <p class="preview-text">A gentle enzyme treatment can break down the proteins behind a stubborn odor.</p>
-        <div class="email-body">
-          <p>Hi there,</p>
-          <p>What helps when the milk has dried but the smell stays?</p>
-          <p>At SweetSeat®, we clean car seats by hand. For a stubborn milk smell, we may use a gentle enzyme-based cleaner to break down the proteins behind the odor. That lets us lift them away with vacuum extraction without using harsh chemicals for the treatment.</p>
-          <p>We follow the manufacturer’s cleaning guidelines for your car seat’s make and model. If your address is in our primary or extended service area, we’d be glad to take care of the cleaning for you.</p>
-          <p>In our extended service area, pickup and delivery carry a $25 travel fee. You can avoid that fee by dropping off and picking up the seat at our location.</p>
-          <p><a href="https://sweetseatcleaning.com/our-services/">View car seat cleaning options</a></p>
-          <p>- SweetSeat®</p>
+      <div class="wrap hero-inner">
+        <div>
+          <p class="label">Private beta · Acquisition email</p>
+          <h1>Find a reason to buy. <em>Then write the email.</em></h1>
+          <p class="intro">Start with your website. MarketingOS recommends who to reach and why they might buy, then writes one acquisition email supported by your sources.</p>
+          <div class="actions">
+            <a class="button" href="CONSOLE_APP_URL/onboarding/">Start my first campaign <span aria-hidden="true">→</span></a>
+            <a href="#how">How it works</a>
+          </div>
+          <p class="invite-note">Access is by invitation. Use the account you were given.</p>
         </div>
-        <a href="./sweetseat-email-2026-12-13.txt" download="sweetseat-email.txt">Download the original text export</a>
-      </article>
-      <aside class="card example-context" aria-labelledby="example-context">
-        <h3 id="example-context">Audience and argument</h3>
-        <dl>
-          <dt>Audience</dt>
-          <dd>Parents needing to eliminate child car seat odors</dd>
-          <dt>Argument</dt>
-          <dd>For tough stains/odors from milk, spit up, potty training accidents or diaper blowouts, a gentle enzyme-based cleaner may be used, which naturally breaks down proteins causing stains and odors during extraction without harsh chemicals</dd>
-        </dl>
-        <h3>Supporting evidence</h3>
-        <details open>
-          <summary>Enzyme treatment for tougher odors</summary>
-          <blockquote>we may use a gentle enzyme-based cleaner. These enzymes naturally break down the proteins that cause stains and odors</blockquote>
-          <a href="https://sweetseatcleaning.com/commonly-asked-questions-faq/">Read the SweetSeat FAQ</a>
+
+        <aside class="deliverable" aria-labelledby="deliverable-title">
+          <p class="label">Your first campaign</p>
+          <h2 id="deliverable-title">What you get</h2>
+          <dl>
+            <div>
+              <dt>A buyer to focus on</dt>
+              <dd>An audience recommendation and the reason it fits your offer.</dd>
+            </div>
+            <div>
+              <dt>A reason they might buy</dt>
+              <dd>A selling argument you can trace back to source excerpts.</dd>
+            </div>
+            <div>
+              <dt>An email you can export</dt>
+              <dd>One English acquisition email, with a separate factual review of the version you choose.</dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </div>
+
+    <section class="section wrap" id="how">
+      <h2>Start with your website</h2>
+      <p class="section-copy">For small teams and founders who have an offer to sell and want help deciding who to reach first and what to say.</p>
+      <ol class="steps">
+        <li>
+          <span class="label" aria-hidden="true">01</span>
+          <h3>Add your site</h3>
+          <p>MarketingOS studies your offer and compares competing offers. You can add a product page or supporting material if needed.</p>
+        </li>
+        <li>
+          <span class="label" aria-hidden="true">02</span>
+          <h3>Review the recommendation</h3>
+          <p>See who to reach, the reason they might buy and the evidence behind it. Keep the recommendation or choose a supported alternative.</p>
+        </li>
+        <li>
+          <span class="label" aria-hidden="true">03</span>
+          <h3>Review and export your email</h3>
+          <p>Read the draft, request an adjustment if needed, then copy or download the version you want to send.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section wrap two-column" id="checks">
+      <div>
+        <h2>See what supports the pitch</h2>
+        <p class="section-copy">Product research helps choose the argument. Your sources help you decide whether the wording is ready to use.</p>
+      </div>
+      <dl class="checks">
+        <div>
+          <dt>Evidence you can inspect</dt>
+          <dd>Review the excerpts behind the argument before you generate an email.</dd>
+        </div>
+        <div>
+          <dt>Independent source review</dt>
+          <dd>A separate AI reviews factual claims against your materials, including terms that affect what buyers get.</dd>
+        </div>
+        <div id="revision-source" tabindex="-1">
+          <dt>A fresh check for revisions</dt>
+          <dd>The review applies to the exact draft. Adjustments get their own review before you choose a version.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="section wrap two-column" id="limits">
+      <div>
+        <h2>Before you start</h2>
+        <p class="section-copy">Bring the site for the business or offer you want to promote.</p>
+      </div>
+      <div class="faq">
+        <details>
+          <summary>Do I need a brief or an audience list?</summary>
+          <p>You can start with a website. MarketingOS recommends an audience and selling argument. You can also give it a brief or tell it which audience you want.</p>
         </details>
         <details>
-          <summary>Extended service area fee</summary>
-          <p>The FAQ applies the fee to the extended service area. The email keeps that condition.</p>
-          <blockquote>$25 travel fee</blockquote>
-          <a href="https://sweetseatcleaning.com/commonly-asked-questions-faq/">Read the service-area terms in the FAQ</a>
+          <summary>What if my site is missing an important detail?</summary>
+          <p>Add the product page, pricing page or other material that documents it. MarketingOS uses the evidence you provide to check the proposed argument.</p>
         </details>
         <details>
-          <summary>Self drop-off option</summary>
-          <p>The FAQ explains how the buyer can avoid the fee by dropping off and collecting the seat.</p>
-          <blockquote>“Self dropoff”</blockquote>
-          <a href="https://sweetseatcleaning.com/commonly-asked-questions-faq/">Read the drop-off terms in the FAQ</a>
+          <summary>Can I send the email from MarketingOS?</summary>
+          <p>Copy or download the reviewed email and send it from your usual email tool. The current guided campaign delivers one email in English.</p>
         </details>
-      </aside>
-    </div>
-    <!-- Pilot request link -->
-  </section>
-
-  <dl class="strip">
-  <div>
-    <dt>Evidence ledger</dt>
-    <dd>Numbers, prices, quotations and URLs are checked back against your sources before a draft can ship.</dd>
-  </div>
-  <div>
-    <dt>Independent source review</dt>
-    <dd>A separate AI reviews the email against its brief and sources, with exact quotations supporting factual claims.</dd>
-  </div>
-    <div>
-      <dt>Priced before you buy</dt>
-      <dd>A run tells you what it will cost in model calls before it spends anything.</dd>
-    </div>
-  </dl>
-
-  <div class="wrap">
-
-  <section id="how">
-    <div class="section-head">
-      <h2>A run is a fixed sequence, not an improvisation.</h2>
-      <p>
-        No model decides what happens next. The order is written in code, which is why
-        two runs of the same campaign are comparable and why a failure has a place to
-        be rather than a mood.
-      </p>
-    </div>
-
-    <ol class="steps">
-      <li>
-        <h3>It learns your business once</h3>
-        <p>
-          Your site, PDFs, decks and screenshots are compiled into six artifacts — your
-          evidence, your voice, your audience, what you sell, and what you cannot yet
-          prove. Keyed to a fingerprint of the material, so an unchanged corpus is
-          never paid for twice.
-        </p>
-      </li>
-      <li>
-        <h3>It maps the market you are actually in</h3>
-        <p>
-          Who this buyer is really deciding between, which of your claims are yours
-          alone, and which arguments every competitor is already making — so the
-          campaign does not open with a sentence three other emails also opened with.
-        </p>
-      </li>
-      <li>
-        <h3>It plans one acquisition email</h3>
-        <p>
-          Your selected audience and its research dossier inform a brief: a reason
-          to buy, the supporting evidence, and the action the reader can take next.
-        </p>
-      </li>
-      <li>
-        <h3>It writes, checks, and rewrites</h3>
-        <p>
-          Mechanical checks inspect the email envelope and merge fields. A separate
-          AI checks factual meaning, offer terms and your directions against the
-          sources. A bounded rewrite can address rejected claims; every changed
-          draft needs a fresh review. You can then request a local adjustment.
-        </p>
-      </li>
-    </ol>
-  </section>
-
-  <hr class="rule" />
-
-  <section id="checks">
-    <div class="section-head">
-      <h2>What the review checks</h2>
-      <p>
-        The difference between a tool that writes marketing copy and a tool you can put
-        your name on is what it refuses to send.
-      </p>
-    </div>
-
-    <div class="grid grid-3">
-      <div class="card">
-        <h3>Unsourced facts</h3>
-        <p>
-          A separate AI checks factual claims against the supplied sources. Code
-          verifies that its cited quotations exist and binds the review to the
-          exact email, brief and knowledge used.
-        </p>
+        <details>
+          <summary>How do I access the private beta?</summary>
+          <p>Open the first campaign with the account you were given. You can return to your brand’s overview as preparation runs in the background.</p>
+        </details>
       </div>
-      <div class="card">
-        <h3>Offer and destination</h3>
-        <p>
-          The plan keeps the buyer, offer, sender and commercial destination
-          together. The source reviewer checks product claims and offer terms;
-          editorial advice helps you assess how clearly the email sells them.
-        </p>
-      </div>
-      <div class="card">
-        <h3>Evidence behind the argument</h3>
-        <p>
-          Audience research and eligible product evidence inform the writing brief.
-          The email should give this buyer a supported reason to act, rather than
-          simply repeat a product page.
-        </p>
-      </div>
-      <div class="card">
-        <h3>Arguments everybody makes</h3>
-        <p>
-          The competitor scan highlights crowded claims and possible differences.
-          These guide the argument; editorial preferences do not replace factual
-          review or certify that an email will convert.
-        </p>
-      </div>
-      <div class="card">
-        <h3 id="revision-source" tabindex="-1">Changes with their own review</h3>
-        <p>
-          An adjustment produces a proposal you can accept or refuse. Its source
-          review belongs to that version, while the original and revision history
-          remain available.
-        </p>
-      </div>
-      <div class="card">
-        <h3>Runs that would waste your money</h3>
-        <p>
-          Readiness checks identify missing inputs before email generation, and a
-          forecast shows the expected model-call budget. Research and preparation
-          can themselves require model calls.
-        </p>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <hr class="rule" />
-
-  <section id="limits">
-    <div class="section-head">
-      <h2>What it is not</h2>
-      <p>
-        Worth reading before you sign in, so the first run matches what you expected.
-      </p>
-    </div>
-    <ul class="plain">
-      <li><strong>Not a sending platform.</strong> It writes and checks the campaign; you send it from wherever you already send.</li>
-      <li><strong>Not a list builder.</strong> It qualifies companies against a segment you defined; it does not scrape addresses.</li>
-      <li><strong>Not a one-click button.</strong> It needs your material. Given nothing to work from, it refuses the run rather than inventing something.</li>
-      <li><strong>Not free to run.</strong> Every run spends real model quota, which is why the cost is shown before you spend it and why accounts are invite-only for now.</li>
-    </ul>
-  </section>
-
-  <section>
-    <div class="final">
-      <h2>Bring your material. Get a campaign that can defend itself.</h2>
-      <p>
-        Sign in with the account you were given, add a business, and point it at your
-        site. The first campaign starts from everything it learned.
-      </p>
-      <div class="cta">
-        <a class="btn btn-primary" href="CONSOLE_APP_URL/login">Open the console</a>
+    <section class="section wrap" aria-labelledby="start-title">
+      <div class="closing">
+        <h2 id="start-title">Try it on <em>your own business.</em></h2>
+        <p class="section-copy">See who MarketingOS recommends reaching and what it finds in your offer that could give them a reason to buy.</p>
+        <div class="actions">
+          <a class="button" href="CONSOLE_APP_URL/onboarding/">Start my first campaign <span aria-hidden="true">→</span></a>
+          <!-- Pilot request link -->
+        </div>
       </div>
-    </div>
-  </section>
-  </div>
-</main>
+    </section>
+  </main>
 
-<div class="wrap">
-  <footer>
-    <div class="foot">
-      <p style="margin:0">© <span id="year">2026</span> MarketingOS</p>
-      <nav aria-label="Footer">
-        <a href="CONSOLE_APP_URL/login">Sign in</a>
-        <a href="#how">How it works</a>
-        <a href="#limits">What it is not</a>
-        <!-- Pilot contact link -->
-      </nav>
-    </div>
+  <footer class="footer wrap">
+    <p>© MarketingOS</p>
+    <nav class="nav" aria-label="Footer navigation">
+      <a href="#how">How it works</a>
+      <a href="#limits">FAQ</a>
+      <a href="CONSOLE_APP_URL/login/">Sign in</a>
+      <!-- Pilot contact link -->
+    </nav>
   </footer>
-</div>
-
-<script>
-  // The only script on the page, and it is one line of politeness: a footer
-  // that says last year is the cheapest possible signal that nobody is home.
-  document.getElementById("year").textContent = String(new Date().getFullYear());
-</script>
 </body>
 </html>

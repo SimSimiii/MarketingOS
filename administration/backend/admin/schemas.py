@@ -5,10 +5,27 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.models.enums import AdminRole, UserPlan
+from app.schemas.beta_feedback import BetaFeedbackRead
+from app.schemas.support import SupportRequestRead, SupportStatus
 from app.schemas.types import UtcDatetime
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 MIN_ADMIN_PASSWORD_LENGTH = 12
+
+
+class SupportInboxItem(SupportRequestRead):
+    user_id: UUID
+    email: str
+    name: str | None
+
+
+class SupportInboxPage(BaseModel):
+    items: list[SupportInboxItem]
+    total: int
+
+
+class SupportStatusUpdate(BaseModel):
+    status: SupportStatus
 
 
 class _PasswordRules:
@@ -83,6 +100,8 @@ class UserSummary(BaseModel):
     runs: int
     created_at: UtcDatetime
     last_login_at: UtcDatetime | None
+    beta_expires_at: UtcDatetime | None = None
+    beta_accepted_at: UtcDatetime | None = None
 
 
 class UserListResponse(BaseModel):
@@ -101,6 +120,7 @@ class UserDetail(UserSummary):
     total_output_tokens: int
     estimated_cost_usd: float
     last_run_at: UtcDatetime | None
+    beta_feedback: BetaFeedbackRead | None = None
 
 
 class TesterAccountCreate(BaseModel):
@@ -124,6 +144,29 @@ class TesterAccountCreated(BaseModel):
     #: Only when the console generated it. Never stored, never logged, never
     #: returned again.
     generated_password: str | None = None
+
+
+class BetaInvitationCreate(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=1, max_length=120)
+    company_name: str | None = Field(default=None, max_length=120)
+    job_limit: int = Field(default=8, ge=1, le=10000)
+    expires_in_days: int = Field(default=14, ge=1, le=365)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def named(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
+
+class BetaInvitationCreated(BaseModel):
+    user: UserDetail
+    invitation_path: str
+    invitation_url: str | None = None
+
+
+class BetaAccessExtend(BaseModel):
+    expires_in_days: int = Field(ge=1, le=365)
 
 
 class PlanChangeRequest(BaseModel):
@@ -195,3 +238,41 @@ class TimeseriesResponse(BaseModel):
     metric: str
     days: int
     series: list[TimeseriesPoint]
+
+
+class BetaTesterProgress(BaseModel):
+    user_id: UUID
+    name: str | None
+    email: str
+    access: str
+    invited_at: UtcDatetime
+    accepted_at: UtcDatetime | None
+    expires_at: UtcDatetime
+    last_activity_at: UtcDatetime
+    brand_created_at: UtcDatetime | None
+    preparation_started_at: UtcDatetime | None
+    preparation_finished_at: UtcDatetime | None
+    preparation_state: str
+    preparation_active_steps: list[str] = Field(default_factory=list)
+    first_email_at: UtcDatetime | None
+    first_email_state: str
+    downloads: int
+    copies: int
+    first_export_at: UtcDatetime | None
+    feedback: BetaFeedbackRead | None
+    second_campaign_at: UtcDatetime | None
+    second_campaign_state: str
+    activation_seconds: int | None
+    first_email_seconds: int | None
+    preparation_to_email_seconds: int | None
+    generation_seconds: int | None
+    jobs_used: int
+    job_limit: int
+    recorded_tokens: int
+    estimated_model_cost_usd: float | None
+    missing_cost_receipts: int
+
+
+class BetaTrackingRead(BaseModel):
+    updated_at: UtcDatetime
+    testers: list[BetaTesterProgress]

@@ -1,6 +1,7 @@
 """Persisted asynchronous Lambda jobs. Function names are a closed allowlist."""
 import asyncio
 import json
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 
@@ -13,11 +14,13 @@ from app.models.background_job import BackgroundJob
 from app.models.brand import Brand
 from app.models.campaign import Campaign
 from app.models.campaign_execution import CampaignExecution
-from app.models.enums import ExecutionStatus, UserStatus
+from app.models.enums import ExecutionStatus
 from app.models.user import User
 from app.orchestration.workflow_dispatch import admission_lock
-from app.runtime.work_limits import WorkLimitError
+from app.runtime.work_limits import WorkLimitError, charge_account_job, refund_account_job
 
+logger = logging.getLogger(__name__)
+LOCAL_PREPARATION_CATEGORY = "local_first_campaign"
 MARKET_ACTIONS = {
     "launch_first_campaign": "first_campaign",
     "launch_scan": "scan", "launch_proof_hunt": "proof", "launch_audience_map": "audience",
@@ -60,6 +63,10 @@ def decode(row):
             else TypeAdapter(JobStatus).validate_python(row.status))
 
 
+def _resumes_offer_review(action, payload):
+    return action == "launch_first_campaign" and bool(payload.get("resume_from"))
+
+
 def enqueue(function, arguments):
     engine = arguments.get("engine") or arguments["db"].get_bind()
     with admission_lock(engine), Session(engine) as db:
@@ -79,17 +86,9 @@ def enqueue(function, arguments):
         if len(owners) >= settings.max_concurrent_jobs or owners.count(brand.owner_id) >= settings.max_jobs_per_account:
             raise WorkLimitError("The maximum number of running jobs has been reached.")
         now = datetime.now(UTC)
-        period = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         user = db.exec(select(User).where(User.id == brand.owner_id).with_for_update()).first() if brand.owner_id else None
         if user:
-            if user.status == UserStatus.SUSPENDED:
-                raise WorkLimitError("Account unavailable.", 403)
-            if user.quota_reset_at is None or user.quota_reset_at.replace(tzinfo=UTC) < period:
-                user.runs_used, user.quota_reset_at = 0, period
-            if user.monthly_run_quota and user.runs_used >= user.monthly_run_quota:
-                raise WorkLimitError("Monthly job quota reached.")
-            user.runs_used += 1
-            db.add(user)
+            charge_account_job(db, user, now, resume=_resumes_offer_review(function.__name__, arguments))
         name = function.__name__
         category = ("draft_review" if function.__module__ == "app.services.draft_review"
                     else "email_analysis" if function.__module__ == "app.services.email_analysis_service"
@@ -118,6 +117,15 @@ def enqueue(function, arguments):
         else:
             status = (CompilationJob(state="running", brand_id=brand.id, brand_name=brand.name)
                       if category == "knowledge" else JobStatus(kind=MARKET_ACTIONS[name], brand_id=brand.id, brand_name=brand.name))
+            if name == "launch_first_campaign":
+                status.objective = arguments["objective"]
+                status.review_offer_first = arguments.get("review_offer_first", False)
+                status.offer_focus = arguments.get("offer_focus", "")
+                status.sender_name = arguments.get("sender_name", "")
+                status.selected_audience = arguments.get("selected_audience", "")
+                status.approved_offer = arguments.get("confirmed_offer") or ""
+                status.continuation_charged = arguments.get("resume_from") is not None
+                status.offer_page_url = arguments.get("offer_page_url")
             status.say("Queued for processing")
             payload = {k: (v.model_dump(mode="json") if hasattr(v, "model_dump") else v)
                        for k, v in arguments.items() if k not in {"self", "brand", "brand_id", "provider", "engine", "brand_name"}}
@@ -145,12 +153,14 @@ def enqueue(function, arguments):
         return status
 
 
-def latest(category, brand_id=None):
+def latest(category, brand_id=None, *, action=None, db_engine=None):
     from app.core.database import engine
-    with Session(engine) as db:
+    with Session(db_engine if db_engine is not None else engine) as db:
         query = select(BackgroundJob).where(BackgroundJob.category == category)
         if brand_id:
             query = query.where(BackgroundJob.brand_id == brand_id)
+        if action:
+            query = query.where(BackgroundJob.action == action)
         rows = db.exec(query.order_by(BackgroundJob.created_at.desc())).all()
         by_brand = {}
         for row in rows:
@@ -159,17 +169,81 @@ def latest(category, brand_id=None):
         return by_brand
 
 
+def create_local_preparation(engine, brand, status):
+    """Keep local first-campaign receipts in the same store as Lambda jobs.
+
+    The process-local job registry and Reservation still own local admission.
+    These rows are checkpoints and must never count as active Lambda work.
+    """
+    with Session(engine) as db:
+        row = BackgroundJob(
+            brand_id=brand.id, owner_id=brand.owner_id, action="launch_first_campaign",
+            category=LOCAL_PREPARATION_CATEGORY, status=encode(status), active=False,
+        )
+        db.add(row)
+        db.commit()
+        return row.id
+
+
+async def track_local_preparation(engine, job_id, status, coroutine):
+    from app.runtime.work_limits import current_work
+
+    permit = current_work.get()
+
+    def save(snapshot, finished_at):
+        with Session(engine) as db:
+            row = db.get(BackgroundJob, job_id)
+            if row is not None:
+                row.status = snapshot
+                row.completed_at = finished_at
+                db.add(row)
+                db.commit()
+
+    async def checkpoint():
+        try:
+            if permit and getattr(permit, "started", False):
+                status.continuation_charged = True
+            await asyncio.to_thread(save, encode(status), status.finished_at)
+        except Exception:
+            logger.exception("Could not save first-campaign preparation checkpoint %s", job_id)
+
+    task = asyncio.create_task(coroutine)
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=3)
+            await checkpoint()
+        await task
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await checkpoint()
+
+
+def latest_local_preparation(engine, brand_id):
+    status = latest(LOCAL_PREPARATION_CATEGORY, brand_id, db_engine=engine).get(brand_id)
+    if status is not None and status.state == "running":
+        # A local receipt reached here only when no live first-campaign
+        # task exists. Persisted stage results remain available on retry.
+        status.state = "failed"
+        status.error = "Preparation was interrupted. Resume to continue with saved work."
+        status.message = status.error
+    return status
+
+
 def persist(engine, job_id, status, *, finished=False, refund_empty=True):
     with Session(engine) as db:
         job = db.exec(select(BackgroundJob).where(BackgroundJob.id == job_id).with_for_update()).first()
         if job and job.active:
+            if job.action == "launch_first_campaign" and job.model_calls:
+                status.continuation_charged = True
             job.status = encode(status)
             if finished:
                 job.active = False
                 job.completed_at = datetime.now(UTC)
                 if job.category == "draft_review" or job.action == "launch_audience_draft":
                     job.payload = {}
-                if refund_empty and job.model_calls == 0:
+                if refund_empty and job.model_calls == 0 and not _resumes_offer_review(job.action, job.payload):
                     refund(db, job)
             db.add(job)
             db.commit()
@@ -178,9 +252,7 @@ def persist(engine, job_id, status, *, finished=False, refund_empty=True):
 def refund(db, job):
     user = db.exec(select(User).where(User.id == job.owner_id).with_for_update()).first() if job.owner_id else None
     period = job.created_at.replace(day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
-    if user and user.quota_reset_at and user.quota_reset_at.replace(tzinfo=UTC) == period:
-        user.runs_used = max(0, user.runs_used - 1)
-        db.add(user)
+    refund_account_job(db, user, period)
 
 
 def fail(engine, job_id, message="The job was interrupted. Saved results remain available."):
@@ -203,11 +275,13 @@ def fail(engine, job_id, message="The job was interrupted. Saved results remain 
                 db.add(run)
         if job.category == "market":
             job.status["error"] = message
+        if job.action == "launch_first_campaign" and job.model_calls:
+            job.status["continuation_charged"] = True
         if job.category == "draft_review" or job.action == "launch_audience_draft":
             job.payload = {}
         job.active = False
         job.completed_at = datetime.now(UTC)
-        if job.model_calls == 0:
+        if job.model_calls == 0 and not _resumes_offer_review(job.action, job.payload):
             refund(db, job)
         db.add(job)
         db.commit()

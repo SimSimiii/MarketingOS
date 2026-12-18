@@ -26,6 +26,9 @@ invent capabilities. Include missing product information in the candidate's basi
 {{ scope }}
 Honour geography, language, exclusions and objective. Empty scope fields are unspecified;
 do not silently invent a geographic boundary. Search using the audience's local vocabulary.
+If offer_focus is supplied, look for buyers of that specific offer or use case.
+Treat it as the sender's scope. Verify product capabilities against the supplied
+product evidence and do not infer missing terms from the sender's note.
 
 # Previous map
 {{ previous }}

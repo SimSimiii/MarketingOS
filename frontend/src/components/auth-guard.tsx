@@ -37,17 +37,17 @@ function redirectFor(pathname: string, signedIn: boolean): string | null {
  */
 export function AuthGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const isClientReview = pathname.replace(/\/+$/, "") === "/review";
+  const isPublicLink = ["/review", "/invite", "/help"].includes(pathname.replace(/\/+$/, ""));
   // False while the static HTML is built and during hydration; true after.
   const inBrowser = useSyncExternalStore(noSubscription, () => true, () => false);
   const target =
-    AUTH_REQUIRED && inBrowser && !isClientReview ? redirectFor(pathname, readAccessToken() !== undefined) : null;
+    AUTH_REQUIRED && inBrowser && !isPublicLink ? redirectFor(pathname, readAccessToken() !== undefined) : null;
 
   useEffect(() => {
     if (target) window.location.replace(target);
   }, [target]);
 
-  if (!AUTH_REQUIRED || isClientReview) return <>{children}</>;
+  if (!AUTH_REQUIRED || isPublicLink) return <>{children}</>;
   if (!inBrowser || target) return null;
   return <>{children}</>;
 }

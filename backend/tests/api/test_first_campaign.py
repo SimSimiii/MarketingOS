@@ -8,9 +8,11 @@ from uuid import uuid4
 import pytest
 from sqlmodel import Session
 
-from app.knowledge.artifacts import Grounding
+from app.ingestion.documents import SourceType
+from app.knowledge.artifacts import BusinessProfile, Grounding, KnowledgeArtifacts
+from app.knowledge.store import ArtifactScope, ArtifactStore, fingerprint_documents
 from app.market.audience_research import AudienceProblem, EvidenceReference, SourceReference
-from app.market.demand import AudienceSegment, MapAssessment
+from app.market.demand import AudienceSegment, DemandMap, MapAssessment
 from app.market.relevance import (
     CampaignReadiness,
     CampaignRecommendation,
@@ -18,11 +20,276 @@ from app.market.relevance import (
     ProblemFit,
     RecommendationState,
 )
+from app.market.store import MarketStore
 from app.models.brand import Brand
 from app.models.campaign import Campaign
+from app.models.knowledge_document import KnowledgeDocument
 from app.models.product_offer import ProductOffer
+from app.orchestration import background_jobs
+from app.schemas.market import FirstCampaignAudienceReview, FirstCampaignDiscoveries
 from app.services import first_campaign as flow
-from app.services.market_service import JobStatus
+from app.services import market_service
+from app.services.market_service import JobStatus, MarketService
+
+
+@pytest.mark.asyncio
+async def test_offer_review_pauses_and_scopes_the_audience_search(engine, monkeypatch):
+    brand = Brand(name="Field & Form")
+    brand_id = brand.id
+    with Session(engine) as db:
+        db.add(brand)
+        db.flush()
+        db.add(KnowledgeDocument(
+            brand_id=brand_id, title="Offer", source_type=SourceType.PLAIN_TEXT,
+            content="Field & Form sells monthly garden maintenance and one-off landscaping.",
+        ))
+        db.commit()
+        store = ArtifactStore(db)
+        scope = ArtifactScope(brand_id=brand_id)
+        store.save(scope, KnowledgeArtifacts(business=BusinessProfile(
+            what_it_does="Garden maintenance and landscaping",
+        )), fingerprint_documents(store.source_documents(scope)))
+
+    def forbid_market(_):
+        pytest.fail("Do not start market or audience work before offer confirmation.")
+
+    monkeypatch.setattr(flow, "MarketService", forbid_market)
+    review = JobStatus(kind="first_campaign", brand_id=brand_id, review_offer_first=True)
+    objective = "Introduce the documented offer to a prospective buyer."
+    await flow.prepare_first_campaign(brand_id, object(), engine, review, objective)
+    assert review.state == "done"
+    assert review.offer_review.description == "Garden maintenance and landscaping"
+    assert review.discoveries.source_count == 1
+    assert review.discoveries.source_names == ["Offer"]
+    assert review.discoveries.offer_description == review.offer_review.description
+    assert review.preparation_steps["offer_review"] == "needs_input"
+    assert "buyers" not in review.preparation_steps
+    assert review.campaign_id is None
+
+    before_confirmation = JobStatus(kind="first_campaign", brand_id=brand_id, review_offer_first=True)
+    await flow.prepare_first_campaign(
+        brand_id, object(), engine, before_confirmation, objective, confirmed_offer="0" * 64,
+    )
+    assert before_confirmation.offer_review.fingerprint == review.offer_review.fingerprint
+    assert "buyers" not in before_confirmation.preparation_steps
+
+    demand = DemandMap()
+    checked_focus = []
+
+    class Market:
+        def __init__(self, _session):
+            pass
+
+        def snapshot(self, _brand_id):
+            return object()
+
+        def demand(self, _brand_id):
+            return demand
+
+    async def map_buyers(*args, options, **kwargs):
+        checked_focus.append(options.offer_focus)
+        args[3].state = "done"
+
+    monkeypatch.setattr(flow, "MarketService", Market)
+    monkeypatch.setattr(flow, "_require_search", lambda *args, **kwargs: None)
+    monkeypatch.setattr(flow, "_run_audience_map", map_buyers)
+    confirmed = JobStatus(
+        kind="first_campaign", brand_id=brand_id, review_offer_first=True,
+        offer_focus="Promote monthly maintenance only.",
+    )
+    await flow.prepare_first_campaign(
+        brand_id, object(), engine, confirmed, objective, confirmed_offer=review.offer_review.fingerprint,
+    )
+    assert confirmed.state == "done"
+    assert confirmed.offer_review is None
+    assert confirmed.preparation_steps["offer_review"] == "ready"
+    assert confirmed.preparation_steps["product"] == "reused"
+    assert checked_focus == ["Promote monthly maintenance only."]
+    assert confirmed.audience_review is not None
+    assert confirmed.audience_review.recommended is None
+    assert confirmed.discoveries.audience_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chosen", ["Property managers", "Homeowners"])
+async def test_guided_audience_choice_keeps_the_selected_buyer(engine, monkeypatch, chosen):
+    brand = Brand(name="Field & Form")
+    brand_id = brand.id
+    objective = "Introduce the documented maintenance service."
+    request = f"Write exactly one email. {objective}"
+    with Session(engine) as db:
+        db.add(brand)
+        db.flush()
+        db.add(KnowledgeDocument(
+            brand_id=brand_id, title="Offer", source_type=SourceType.PLAIN_TEXT,
+            content="Monthly garden maintenance for residential properties.",
+        ))
+        db.commit()
+        store = ArtifactStore(db)
+        scope = ArtifactScope(brand_id=brand_id)
+        documents = store.source_documents(scope)
+        stored = store.save(scope, KnowledgeArtifacts(business=BusinessProfile(
+            what_it_does="Monthly garden maintenance",
+        )), fingerprint_documents(documents))
+        fingerprint = flow._offer_fingerprint(documents, stored.version)
+
+    segments = [
+        AudienceSegment(name="Property managers", organization="Residential property agencies",
+                        workflow="Coordinate shared garden maintenance", need="Reliable recurring maintenance",
+                        added_by="user"),
+        AudienceSegment(name="Homeowners", organization="Owners with private gardens",
+                        workflow="Maintain gardens during the summer", need="Schedule regular gardening visits",
+                        added_by="user"),
+    ]
+    demand = DemandMap(segments=segments)
+    created = []
+    checked = []
+
+    class Market:
+        def __init__(self, _session):
+            self.store = SimpleNamespace(latest_research=lambda *_: (None, SimpleNamespace(problems=[])))
+
+        def snapshot(self, _brand_id):
+            return object()
+
+        def demand(self, _brand_id):
+            return demand
+
+        def relevance_status(self, _brand_id, name):
+            checked.append(name)
+            return SimpleNamespace(status="current", dossier=SimpleNamespace(
+                first_email_scope=FirstEmailScope(request=request, status="addressed", audience_decision_question=""),
+                product_gaps_to_verify=list, verified_product_questions=[], problem_fits=[],
+                recommendation=CampaignRecommendation(
+                    state=RecommendationState.RECOMMENDED_NARROW, readiness=CampaignReadiness.GO_NARROW,
+                    reasons=["The recurring service fits this maintenance task."],
+                ),
+                orientation="Monthly maintenance",
+            ))
+
+    class Campaigns:
+        def __init__(self, *_):
+            pass
+
+        def create_campaign(self, data):
+            created.append(data)
+            return SimpleNamespace(id=uuid4())
+
+    monkeypatch.setattr(flow, "MarketService", Market)
+    monkeypatch.setattr(flow, "CampaignService", Campaigns)
+    review = JobStatus(kind="first_campaign", brand_id=brand_id, review_offer_first=True)
+    await flow.prepare_first_campaign(brand_id, object(), engine, review, objective, confirmed_offer=fingerprint)
+    assert review.state == "done"
+    assert review.campaign_id is None and not created
+    assert review.audience_review.recommended == "Property managers"
+    assert {choice.name for choice in review.audience_review.choices} == {item.name for item in segments}
+    assert review.audience_review.reason
+    assert all(choice.reasons for choice in review.audience_review.choices)
+
+    checked.clear()
+    accepted = JobStatus(kind="first_campaign", brand_id=brand_id, review_offer_first=True,
+                         selected_audience=chosen)
+    await flow.prepare_first_campaign(
+        brand_id, object(), engine, accepted, objective, confirmed_offer=review.approved_offer,
+    )
+    assert accepted.state == "done" and accepted.campaign_id is not None
+    assert [campaign.audience_segment for campaign in created] == [chosen]
+    assert set(checked) == {chosen}
+    assert accepted.discoveries.audience_count == 2
+    assert accepted.discoveries.checked_audience == chosen
+
+
+def test_resume_preparation_recovers_a_local_checkpoint_and_original_inputs(client, engine, monkeypatch):
+    brand = Brand(name="Field & Form")
+    brand_id = brand.id
+    saved = JobStatus(
+        kind="first_campaign", brand_id=brand_id, objective="Introduce monthly garden maintenance.",
+        review_offer_first=True, sender_name="Sam", offer_focus="Recurring garden visits",
+        selected_audience="Property managers", approved_offer="a" * 64,
+        offer_page_url="https://example.com/maintenance", continuation_charged=True,
+        preparation_steps={"sources": "ready", "product": "running"},
+        discoveries=FirstCampaignDiscoveries(source_count=3, source_names=["Offer"]),
+    )
+    with Session(engine) as db:
+        db.add(brand)
+        db.commit()
+        background_jobs.create_local_preparation(engine, brand, saved)
+
+    # A different market task must not conceal the guided checkpoint.
+    monkeypatch.setitem(market_service._jobs, brand_id, JobStatus(kind="scan", brand_id=brand_id, state="done"))
+    url = f"/api/market/{brand_id}"
+    receipt = client.get(f"{url}/job?kind=first_campaign").json()
+    assert receipt["state"] == "failed"
+    assert receipt["discoveries"]["source_count"] == 3
+    assert receipt["preparation_steps"]["sources"] == "ready"
+    assert receipt["selected_audience"] == saved.selected_audience
+    assert receipt["sender_name"] == saved.sender_name
+
+    launches = []
+
+    def launch(_service, _brand, _provider, _engine, **kwargs):
+        launches.append(kwargs)
+        return JobStatus(kind="first_campaign", brand_id=brand_id)
+
+    monkeypatch.setattr(MarketService, "launch_first_campaign", launch)
+    resume = {"objective": "A different default objective.", "resume_preparation": True}
+    response = client.post(f"{url}/first-campaign", json=resume)
+    assert response.status_code == 202, response.text
+    assert launches[0] == {
+        "objective": saved.objective, "sender_name": saved.sender_name, "offer_focus": saved.offer_focus,
+        "selected_audience": saved.selected_audience, "confirmed_offer": saved.approved_offer,
+        "review_offer_first": True, "offer_page_url": saved.offer_page_url, "resume_from": saved.approved_offer,
+    }
+    assert client.post(f"{url}/first-campaign", json={**resume, "offer_page_url": None}).status_code == 202
+    assert launches[1]["offer_page_url"] is None
+
+
+def test_audience_review_api_creates_manual_buyer_without_reopening_offer(client, engine, monkeypatch):
+    brand = Brand(name="Field & Form")
+    brand_id = brand.id
+    with Session(engine) as db:
+        db.add(brand)
+        db.commit()
+        MarketStore(db).save_map(brand_id, DemandMap())
+    token = "a" * 32
+    approved = "b" * 64
+    status = JobStatus(
+        kind="first_campaign", brand_id=brand_id, state="done", objective="Introduce maintenance.",
+        review_offer_first=True, approved_offer=approved, offer_focus="Monthly gardening only.",
+        continuation_charged=True, audience_review=FirstCampaignAudienceReview(fingerprint=token),
+    )
+    monkeypatch.setitem(market_service._jobs, brand_id, status)
+    launches = []
+
+    def launch(_service, _brand, _provider, _engine, **kwargs):
+        launches.append(kwargs)
+        return JobStatus(kind="first_campaign", brand_id=brand_id, selected_audience=kwargs["selected_audience"])
+
+    monkeypatch.setattr(MarketService, "launch_first_campaign", launch)
+    url = f"/api/market/{brand_id}/first-campaign"
+    body = {
+        "objective": status.objective,
+        "confirmed_audience_review": token,
+        "custom_audience": {
+            "name": "Rental property managers",
+            "organization": "Local residential property management agencies",
+            "workflow": "Coordinate recurring maintenance for tenant gardens",
+            "need": "Arrange reliable gardening visits throughout the year",
+        },
+    }
+    assert client.post(url, json={**body, "confirmed_audience_review": "c" * 32}).status_code == 409
+    assert client.post(url, json={"objective": status.objective}).json()["audience_review"]["fingerprint"] == token
+    assert not launches
+    response = client.post(url, json=body)
+    assert response.status_code == 202, response.text
+    assert launches[0]["selected_audience"] == "Rental property managers"
+    assert launches[0]["confirmed_offer"] == approved
+    assert launches[0]["offer_focus"] == status.offer_focus
+    assert launches[0]["resume_from"] == token
+    with Session(engine) as db:
+        saved = MarketService(db).demand(brand_id).named("Rental property managers")
+        assert saved.added_by == "user"
+        assert saved.workflow == body["custom_audience"]["workflow"]
 
 
 @pytest.mark.asyncio

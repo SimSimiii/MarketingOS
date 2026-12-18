@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from .config import get_admin_settings
-from .routers import admins, auth, overview, users
+from .routers import admins, auth, overview, support, users
 
 settings = get_admin_settings()
 logging.basicConfig(level=settings.log_level)
@@ -55,7 +55,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-for router in (auth.router, overview.router, users.router, admins.router, admins.audit_router):
+for router in (auth.router, overview.router, users.router, support.router, admins.router, admins.audit_router):
     app.include_router(router)
 
 

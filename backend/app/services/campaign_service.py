@@ -699,9 +699,9 @@ class CampaignService:
 
         settings = get_settings()
         checkpoint = (execution.result or {}).get("_quota_checkpoint")
-        if (not execution.quota_resume_message or not checkpoint or workflow_dispatch.enabled()
+        if (not execution.resume_message or not checkpoint or workflow_dispatch.enabled()
                 or settings.ai_billing != "subscription" or settings.credit_billing_enabled):
-            raise ExecutionNotResumableError("This run has no work saved for quota recovery.")
+            raise ExecutionNotResumableError("This run has no resumable generation checkpoint.")
         campaign = self.get_campaign(execution.campaign_id)
         if campaign is None or campaign.updated_at.isoformat() != checkpoint["campaign_updated_at"]:
             raise ExecutionNotResumableError("The campaign changed. Start a new run to use its current settings.")

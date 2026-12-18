@@ -16,7 +16,6 @@ import {
   PlayCircle,
   RotateCcw,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 
 import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
@@ -31,12 +30,6 @@ import { LOCALE, formatAbsolute, formatDuration, timeAgo } from "@/lib/format";
 import { PageData, usePageData } from "@/lib/page-data";
 import type { BrandOverview, Campaign, RunningExecution } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const STEPS = [
-  { title: "Give it the facts", body: "Register your business and add your website, documents and product details.", href: "/brands", icon: Building2 },
-  { title: "Set the direction", body: "Describe who you are writing to and what the emails should achieve.", href: "/campaigns", icon: Mail },
-  { title: "Make it yours", body: "Read the finished emails, copy them, and send from the tool you already use.", href: "/campaigns", icon: Sparkles },
-];
 
 /** One thing on the overview that is waiting on the reader. */
 interface Task {
@@ -194,12 +187,12 @@ export function DashboardView() {
               documentTitle="Overview"
               description={
                 firstVisit
-                  ? "Three steps from your own material to emails worth sending."
+                  ? undefined
                   : tasks.length > 0
                     ? `${tasks.length} thing${tasks.length === 1 ? "" : "s"} waiting on you, most urgent first.`
                     : "Everything is up to date. Start something new whenever you are ready."
               }
-              actions={<>
+              actions={!firstVisit && <>
                 <Link href="/brands?new=1" className={buttonVariants({ variant: "outline" })}>
                   <Building2 aria-hidden="true" />
                   New brand
@@ -217,43 +210,16 @@ export function DashboardView() {
             {firstVisit ? (
               <section className="studio-hero rise overflow-hidden rounded-3xl p-6 sm:p-10">
                 <div aria-hidden="true" className="bg-grid pointer-events-none absolute inset-0 -z-10" />
-                <p className="mb-5 flex items-center gap-2 text-[0.6875rem] font-medium uppercase tracking-[0.2em] text-violet-300">
-                  <Sparkles className="size-4" aria-hidden="true" /> Grounded in your business
-                </p>
                 <h2 className="max-w-2xl font-display text-[2.5rem] leading-[1.05] sm:text-[3.25rem]">
-                  Your expertise.{" "}
-                  <span className="text-gradient-accent italic">Ready for their inbox.</span>
+                  Start with your website
                 </h2>
-                <ol className="rise-stagger mt-10 grid gap-4 md:grid-cols-3">
-                  {STEPS.map(({ title, body, href, icon: Icon }, index) => (
-                    <li key={title}>
-                      <Link
-                        href={href}
-                        className={cn(
-                          "group surface surface-interactive flex h-full flex-col gap-3 rounded-2xl p-5",
-                          index === 0 && "shadow-[var(--shadow-surface),0_0_0_1px_oklch(0.7_0.16_293/40%),0_18px_40px_-20px_oklch(0.55_0.2_293/55%)]",
-                        )}
-                      >
-                        <span className="flex items-center justify-between gap-3">
-                          <span className="icon-tile flex size-9 items-center justify-center rounded-xl">
-                            <Icon className="size-4" aria-hidden="true" />
-                          </span>
-                          <span className="font-display text-2xl text-muted-foreground/60 tabular-nums">
-                            0{index + 1}
-                          </span>
-                        </span>
-                        <span className="mt-2 text-[0.9375rem] font-semibold">{title}</span>
-                        <span className="text-sm leading-relaxed text-muted-foreground">{body}</span>
-                        {index === 0 && (
-                          <span className="mt-auto inline-flex items-center gap-1.5 pt-3 text-sm font-medium text-violet-200">
-                            Register your business
-                            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                          </span>
-                        )}
-                      </Link>
-                    </li>
-                  ))}
-                </ol>
+                <p className="mt-4 max-w-md text-sm leading-relaxed text-muted-foreground">
+                  Get an audience and selling argument to review before MarketingOS writes your first acquisition email.
+                </p>
+                <Link href="/onboarding/" className={buttonVariants({ className: "mt-6" })}>
+                  Start my first campaign
+                  <ArrowRight aria-hidden="true" />
+                </Link>
               </section>
             ) : (
               <>

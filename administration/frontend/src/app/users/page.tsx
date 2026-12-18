@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import { api, atLeast, type UserPlan, type UserSummary } from "@/lib/api";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
 import { PageHeader, Shell } from "@/components/shell";
 import { Badge, Button, Card, Empty, Field, Notice, Select } from "@/components/ui";
@@ -30,6 +30,7 @@ function UsersBody() {
   const [total, setTotal] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [checkedAt, setCheckedAt] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -38,6 +39,7 @@ function UsersBody() {
       const result = await api.listUsers({ search, plan, status, limit: PAGE_SIZE, offset });
       setRows(result.items);
       setTotal(result.total);
+      setCheckedAt(Date.now());
     } catch (exception) {
       setError(exception instanceof Error ? exception.message : "Could not load accounts.");
     } finally {
@@ -59,7 +61,13 @@ function UsersBody() {
         description="Everyone with a login. Search matches email, name and company."
       />
 
-      {atLeast(me?.role, "admin") && <NewTesterForm onCreated={load} />}
+      {atLeast(me?.role, "admin") && <>
+        <BetaInviteForm onCreated={load} />
+        <details className="mb-6">
+          <summary className="mb-3 cursor-pointer text-sm text-muted">Create an account manually</summary>
+          <NewTesterForm onCreated={load} />
+        </details>
+      </>}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-[2fr_1fr_1fr]">
         <label className="block">
@@ -134,13 +142,17 @@ function UsersBody() {
                 </td>
                 <td className="px-4 py-3">
                   <Badge tone={user.status === "suspended" ? "danger" : "ok"}>{user.status}</Badge>
+                  {user.beta_expires_at && <div className="mt-1 text-xs text-muted">
+                    {Date.parse(user.beta_expires_at) <= checkedAt ? "Beta expired" : user.beta_accepted_at ? "Beta active" : "Invitation pending"}
+                    <p>Ends {formatDateTime(user.beta_expires_at)}</p>
+                  </div>}
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums">{user.brands}</td>
                 <td className="px-4 py-3 text-right tabular-nums">{user.campaigns}</td>
                 <td className="px-4 py-3 text-right tabular-nums">
-                  {user.runs}
-                  {user.monthly_run_quota > 0 && (
-                    <span className="text-muted"> / {user.monthly_run_quota}</span>
+                  {user.beta_expires_at ? user.runs_used : user.runs}
+                  {(user.beta_expires_at || user.monthly_run_quota > 0) && (
+                    <span className="text-muted"> / {user.monthly_run_quota}{user.beta_expires_at ? " jobs" : ""}</span>
                   )}
                 </td>
                 <td className="px-4 py-3 text-muted">{formatDate(user.created_at)}</td>
@@ -171,6 +183,70 @@ function UsersBody() {
         </div>
       </div>
     </>
+  );
+}
+
+function BetaInviteForm({ onCreated }: { onCreated: () => Promise<void> }) {
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [limit, setLimit] = useState("8");
+  const [days, setDays] = useState("14");
+  const [origin, setOrigin] = useState("");
+  const [created, setCreated] = useState<Awaited<ReturnType<typeof api.inviteBeta>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  let link = created?.invitation_url || "";
+  if (created && !link && origin) {
+    try {
+      const base = new URL(origin.trim());
+      if (["https:", "http:"].includes(base.protocol) && !base.username && !base.password && !base.search && !base.hash && base.pathname === "/") {
+        link = new URL(created.invitation_path, base).href;
+      }
+    } catch { /* Wait for a complete origin. */ }
+  }
+
+  return (
+    <Card title="Invite a private beta tester" className="mb-4">
+      <p className="mb-4 text-sm text-muted">Create a named, single-use link. The tester chooses a password and goes directly to their first campaign.</p>
+      <form className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1.4fr_1.7fr_0.8fr_0.8fr_auto]" onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setError("");
+        setCopied(false);
+        setCreated(null);
+        try {
+          const result = await api.inviteBeta({ email, full_name: name, job_limit: Number(limit), expires_in_days: Number(days) });
+          setCreated(result);
+          setEmail("");
+          setName("");
+          await onCreated();
+        } catch (failure) {
+          setError(failure instanceof Error ? failure.message : "Could not create an invitation.");
+        } finally { setBusy(false); }
+      }}>
+        <Field label="Tester name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
+        <Field label="Email" type="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+        <Field label="Total jobs" type="number" min={1} max={10000} required value={limit} onChange={(event) => setLimit(event.target.value)} />
+        <Field label="Access days" type="number" min={1} max={365} required value={days} onChange={(event) => setDays(event.target.value)} />
+        <Button type="submit" variant="primary" disabled={busy}>{busy ? "Creating…" : "Create invitation"}</Button>
+      </form>
+      <p className="mt-2 text-xs text-muted">Reissuing an unused invitation for the same email replaces its previous link. Jobs and expiry apply to the entire beta.</p>
+      {error && <div className="mt-3"><Notice>{error}</Notice></div>}
+      {created && <section className="mt-4 space-y-3 rounded-lg border border-line p-4">
+        <p className="font-medium text-sm">Invitation ready for {created.user.email}</p>
+        <p className="text-xs text-muted">{created.user.monthly_run_quota} total jobs · Ends {formatDateTime(created.user.beta_expires_at)}. Copy this link now and send it directly to the named tester.</p>
+        {!created.invitation_url && <Field label="MarketingOS app origin" type="url" placeholder="https://app.example.com" value={origin} onChange={(event) => { setOrigin(event.target.value); setCopied(false); }} hint="The customer app's URL, where the tester will open the invitation." />}
+        {link && <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-0 flex-1 basis-64"><Field label="Invitation link" value={link} readOnly onFocus={(event) => event.target.select()} /></div>
+          <Button type="button" onClick={async () => {
+            try { await navigator.clipboard.writeText(link); setCopied(true); }
+            catch { setError("Select the invitation link to copy it manually."); }
+          }}>{copied ? "Copied" : "Copy link"}</Button>
+        </div>}
+      </section>}
+    </Card>
   );
 }
 

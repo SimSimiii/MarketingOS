@@ -54,9 +54,8 @@ class UserRole(StrEnum):
 class UserStatus(StrEnum):
     """Whether an account may sign in at all.
 
-    PENDING exists for the invite/verify flow; it authenticates like ACTIVE
-    today and is here so turning verification on later is a policy change
-    rather than a migration.
+    Legacy pending accounts retain their existing login behavior. Accounts
+    with a private beta invitation must accept it before authentication.
     """
 
     ACTIVE = "active"

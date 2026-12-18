@@ -80,7 +80,7 @@ export function useRunLauncher(campaignId: string, mode: "start" | "restart", ac
       const execution =
         mode === "start"
           ? await api.startCampaign(campaignId, generateAnyway, acquisitionArgumentId)
-          : await api.restartCampaign(campaignId, generateAnyway);
+          : await api.restartCampaign(campaignId, generateAnyway, acquisitionArgumentId);
       setPendingAdvice(null);
       router.push(`/campaigns/${campaignId}/executions/${execution.id}`);
     } catch (error) {
@@ -93,7 +93,15 @@ export function useRunLauncher(campaignId: string, mode: "start" | "restart", ac
   async function run() {
     setBusy(true);
     try {
+      if (acquisitionArgumentId) api.invalidate();
       const advice = await api.getCampaignGenerationAdvice(campaignId);
+      if (acquisitionArgumentId && !advice.acquisition_choices?.some((choice) => choice.id === acquisitionArgumentId)) {
+        toast.error("The evidence for this argument changed. Review the updated choices.");
+        refreshPage();
+        if (mode === "restart") router.push(`/campaigns/${campaignId}#acquisition-argument`);
+        setBusy(false);
+        return;
+      }
       if (!acquisitionArgumentId && advice.acquisition_choices?.length) {
         refreshPage();
         router.push(`/campaigns/${campaignId}#acquisition-argument`);

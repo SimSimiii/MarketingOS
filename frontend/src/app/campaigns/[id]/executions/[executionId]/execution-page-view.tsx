@@ -27,7 +27,7 @@ export function ExecutionResultView() {
   return (
     <PageData state={state}>
       {({ result, campaign }) => {
-
+  const choice = result.recommendation_snapshot?.acquisition_argument as { id?: unknown } | undefined;
 
   return (
     <ExecutionLiveView key={executionId}
@@ -39,9 +39,14 @@ export function ExecutionResultView() {
       initialStatus={result.status}
       initialAssets={result.assets}
       initialResult={result.result}
+      initialCommercialSources={result.commercial_sources}
+      initialDeliveryStatus={result.delivery_status ?? null}
       initialErrorMessage={result.error_message}
       initialQuotaMessage={result.quota_resume_message ?? null}
       initialQuotaRole={result.quota_resume_role ?? null}
+      initialResumeMessage={result.resume_message ?? null}
+      initialResumeRole={result.resume_role ?? null}
+      initialArgumentId={typeof choice?.id === "string" ? choice.id : undefined}
       startedAt={result.started_at}
       completedAt={result.completed_at}
     />

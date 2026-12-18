@@ -14,6 +14,7 @@ import {
   Menu,
   Search,
   Settings2,
+  LifeBuoy,
   Sparkles,
   X,
 } from "lucide-react";
@@ -57,6 +58,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { href: "/logs", label: "Activity", icon: Activity },
       { href: "/settings", label: "Settings", icon: Settings2 },
+      { href: "/help", label: "Help & support", icon: LifeBuoy },
     ],
   },
 ];

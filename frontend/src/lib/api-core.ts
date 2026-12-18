@@ -300,10 +300,10 @@ export function createApi(auth: AuthSource) {
         method: "POST",
         body: JSON.stringify({ generate_anyway: generateAnyway, acquisition_argument_id: acquisitionArgumentId }),
       }),
-    restartCampaign: (id: string, generateAnyway = false) =>
+    restartCampaign: (id: string, generateAnyway = false, acquisitionArgumentId?: string) =>
       request<CampaignExecution>(`/campaigns/${id}/restart`, {
         method: "POST",
-        body: JSON.stringify({ generate_anyway: generateAnyway }),
+        body: JSON.stringify({ generate_anyway: generateAnyway, acquisition_argument_id: acquisitionArgumentId }),
       }),
     listCampaignExecutions: (id: string) =>
       request<CampaignExecution[]>(`/campaigns/${id}/executions`),
@@ -314,6 +314,16 @@ export function createApi(auth: AuthSource) {
       request<CampaignResult>(`/executions/${executionId}/result`),
     getExecutionAssets: (executionId: string) =>
       request<GeneratedAsset[]>(`/executions/${executionId}/assets`),
+    getBetaFeedback: (executionId: string) =>
+      request<ApiSchemas["BetaFeedbackPrompt"] | null>(`/executions/${executionId}/beta-feedback`),
+    submitBetaFeedback: (executionId: string, data: ApiSchemas["BetaFeedbackSubmit"]) =>
+      request<ApiSchemas["BetaFeedbackRead"]>(`/executions/${executionId}/beta-feedback`, {
+        method: "POST", body: JSON.stringify(data),
+      }),
+    recordBetaExport: (executionId: string, data: ApiSchemas["BetaExportCreate"]) =>
+      request<void>(`/executions/${executionId}/beta-exports`, {
+        method: "POST", body: JSON.stringify(data), keepalive: true,
+      }),
     getClientReviewLink: (executionId: string, assetId: string) =>
       request<ApiSchemas["ClientReviewLink"] | null>(`/executions/${executionId}/assets/${assetId}/client-review`),
     createClientReviewLink: (executionId: string, assetId: string) =>
@@ -474,6 +484,9 @@ export function createApi(auth: AuthSource) {
     /** What the sign-in page needs before anybody has a token. */
     getAuthConfig: () => request<AuthConfig>("/auth/config"),
     getCurrentUser: () => request<Account>("/auth/me"),
+    listSupportRequests: () => request<ApiSchemas["SupportRequestRead"][]>("/auth/support-requests"),
+    submitSupportRequest: (data: ApiSchemas["SupportRequestCreate"]) =>
+      request<ApiSchemas["SupportRequestRead"]>("/auth/support-requests", { method: "POST", body: JSON.stringify(data) }),
     getCredits: () => request<CreditBalance>("/credits"),
     createCreditCheckout: (packageId: string) => request<{ url: string }>("/credits/checkout", {
       method: "POST", body: JSON.stringify({ package: packageId }),
@@ -523,7 +536,8 @@ export function createApi(auth: AuthSource) {
     startProofHunt: (brandId: string) =>
       request<MarketJob>(`/market/${brandId}/proof/hunt`, { method: "POST" }),
     /** Where the running (or last finished) job for one brand got to. */
-    getMarketJob: (brandId: string) => request<MarketJob | null>(`/market/${brandId}/job`),
+    getMarketJob: (brandId: string, kind?: "first_campaign") =>
+      request<MarketJob | null>(`/market/${brandId}/job${kind ? `?kind=${kind}` : ""}`),
     prepareFirstCampaign: (brandId: string, data: ApiSchemas["FirstCampaignRequest"]) => request<MarketJob>(`/market/${brandId}/first-campaign`, {
       method: "POST",
       body: JSON.stringify(data),

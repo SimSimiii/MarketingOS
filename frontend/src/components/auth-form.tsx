@@ -230,6 +230,7 @@ export function AuthForm({ mode, allowSignup }: { mode: Mode; allowSignup: boole
               "Accounts are created by invitation while the product is in testing."
             )}
           </p>
+          <p className="mt-3 text-center text-sm"><Link href="/help/" className="text-violet-300 underline underline-offset-4">Need help? Access, support and your data</Link></p>
         </div>
       </section>
     </div>

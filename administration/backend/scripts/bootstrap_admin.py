@@ -90,6 +90,27 @@ def lambda_handler(event: dict | None, context: object = None) -> dict:
     returned. The function has no HTTP route; invoking it takes IAM.
     """
     event = event or {}
+    if event.get("action") == "beta_invitation":
+        # This function already requires operator IAM access and has no HTTP
+        # route. Provision a customer without creating an additional operator.
+        from app.core.database import engine
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+        from sqlmodel import Session
+
+        from admin.schemas import BetaInvitationCreate
+        from admin.service import create_beta_invitation
+
+        try:
+            data = BetaInvitationCreate.model_validate(event)
+        except ValidationError:
+            return {"ok": False, "error": "Provide a valid email, name, job allowance and expiration."}
+        try:
+            with Session(engine) as session:
+                result = create_beta_invitation(session, None, data, None)
+        except HTTPException as exc:
+            return {"ok": False, "error": exc.detail}
+        return {"ok": True, **result.model_dump(mode="json")}
     email = str(event.get("email") or "")
     password = str(event.get("password") or "")
     if not email or not password:

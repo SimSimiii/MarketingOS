@@ -1,9 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
-
-import { StartCampaignButton } from "@/app/campaigns/[id]/start-campaign-button";
-import { Badge } from "@/components/ui/badge";
+import { AcquisitionArgumentPicker } from "@/components/acquisition-argument-picker";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { Campaign, CampaignGenerationAdvice, RelevanceStatus } from "@/lib/types";
 
@@ -17,7 +14,12 @@ export function AcquisitionArgument({
 }) {
   const choices = advice.acquisition_choices ?? [];
   if (choices.length) {
-    return generationInProgress ? null : <ChooseArgument campaign={campaign} advice={advice} />;
+    return generationInProgress ? null : (
+      <Card id="acquisition-argument" className="scroll-mt-24">
+        <CardHeader><CardTitle>Choose the buying argument</CardTitle></CardHeader>
+        <CardContent><AcquisitionArgumentPicker campaign={campaign} advice={advice} /></CardContent>
+      </Card>
+    );
   }
   if (!relevance) return null;
   const { dossier } = relevance;
@@ -109,60 +111,6 @@ export function AcquisitionArgument({
             </ul>
           </div>
         )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function ChooseArgument({ campaign, advice }: { campaign: Campaign; advice: CampaignGenerationAdvice }) {
-  const choices = advice.acquisition_choices ?? [];
-  const [picked, setPicked] = useState<string | null>(null);
-  const radioName = useId();
-  const selected = choices.find((choice) => choice.id === picked) ?? choices[0];
-  if (!selected) return null;
-  const conditions = selected.conditions ?? [];
-
-  return (
-    <Card id="acquisition-argument" className="scroll-mt-24">
-      <CardHeader><CardTitle>Choose the buying argument</CardTitle></CardHeader>
-      <CardContent className="space-y-4 text-sm">
-        {campaign.audience_segment && <p className="text-muted-foreground">For {campaign.audience_segment}</p>}
-        <fieldset className="space-y-3">
-          <legend className="sr-only">Buying argument</legend>
-          {choices.map((choice, index) => (
-            <label key={choice.id} className="flex items-start gap-3 rounded-lg border p-3 has-[:checked]:border-violet-400/60">
-              <input type="radio" name={radioName} value={choice.id} checked={selected.id === choice.id}
-                onChange={() => setPicked(choice.id)} className="mt-1 accent-violet-500" />
-              <span className="min-w-0 space-y-1">
-                {index === 0 && <Badge variant="secondary">Recommended</Badge>}
-                <span className="block font-medium">{choice.argument}</span>
-                {choice.buyer_reason && choice.buyer_reason !== choice.argument && (
-                  <span className="block text-muted-foreground">{choice.buyer_reason}</span>
-                )}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <details className="rounded-lg border p-3">
-          <summary className="cursor-pointer font-medium">Evidence for this argument</summary>
-          {conditions.length > 0 && <p className="mt-2">{conditions.join(" · ")}</p>}
-          <ul className="mt-3 space-y-3">
-            {selected.proof.map((proof) => (
-              <li key={proof.evidence_id}>
-                <p className="text-muted-foreground">“{proof.quote}”</p>
-                {proof.conditions.length > 0 && <p>{proof.conditions.join(" · ")}</p>}
-                {/^https?:\/\//i.test(proof.source) ? (
-                  <a href={proof.source} target="_blank" rel="noreferrer" className="text-violet-300 underline">Open source</a>
-                ) : <p className="text-xs text-muted-foreground">{proof.source}</p>}
-              </li>
-            ))}
-          </ul>
-        </details>
-        {campaign.cta_url && /^https?:\/\//i.test(campaign.cta_url) && (
-          <p>Where the email leads <a href={campaign.cta_url} target="_blank" rel="noreferrer"
-            className="break-all text-violet-300 underline">{campaign.cta_url}</a></p>
-        )}
-        <StartCampaignButton campaignId={campaign.id} advice={advice} acquisitionArgumentId={selected.id} />
       </CardContent>
     </Card>
   );

@@ -10,7 +10,7 @@ version: 0.2
 #    LANDING_S3_BUCKET           LandingBucketName
 #    CLOUDFRONT_DISTRIBUTION_ID  LandingDistributionId
 #    CONSOLE_APP_URL             where the app lives, e.g. https://app.example.com
-#                                (no trailing slash - the page appends /login)
+#                                (no trailing slash - the page appends console paths)
 #    LANDING_DOMAIN              public hostname, defaults to orqagent.com
 #    PILOT_CONTACT_EMAIL         optional monitored inbox for pilot requests
 #
@@ -32,7 +32,7 @@ phases:
             echo "ERROR: $VAR is not set on this CodeBuild project." && exit 1
           fi
         done
-      # A trailing slash here produces https://app.example.com//login, which
+      # A trailing slash here produces https://app.example.com//onboarding/, which
       # some proxies redirect and others 404.
       - |
         case "$CONSOLE_APP_URL" in
@@ -60,7 +60,7 @@ phases:
             address = quote(inbox, safe="@.+-_")
             link = f'mailto:{address}?subject=MarketingOS%20pilot'
             page = page.replace("<!-- Pilot request link -->",
-                                f'<p><a class="btn btn-primary" href="{link}">Request a pilot for my brand</a></p>')
+                                f'<p><a href="{link}">Request beta access</a></p>')
             page = page.replace("<!-- Pilot contact link -->", f'<a href="mailto:{address}">Contact</a>')
         path.write_text(page, encoding="utf-8")
         PY

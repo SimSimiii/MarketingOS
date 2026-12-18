@@ -6,6 +6,8 @@ import {
   Building2,
   ClipboardList,
   LayoutDashboard,
+  ListChecks,
+  LifeBuoy,
   LogOut,
   ShieldCheck,
   Users,
@@ -17,6 +19,8 @@ import { Badge, cn } from "@/components/ui";
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/users/", label: "Accounts", icon: Users },
+  { href: "/beta/", label: "Beta tracking", icon: ListChecks },
+  { href: "/support/", label: "Support inbox", icon: LifeBuoy },
   { href: "/admins/", label: "Operators", icon: ShieldCheck },
   { href: "/audit/", label: "Audit trail", icon: ClipboardList },
 ];
@@ -28,7 +32,7 @@ const NAV = [
  * to check - if it is inside the shell it is behind the gate, and if it is not,
  * it is the sign-in page.
  */
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
   const pathname = usePathname();
   const { admin, loading, signOut } = useRequireSession();
 
@@ -95,7 +99,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <main className="min-w-0 flex-1 px-5 py-8 sm:px-8 lg:px-10">
-        <div className="mx-auto w-full max-w-6xl">{children}</div>
+        <div className={cn("mx-auto w-full", wide ? "max-w-[100rem]" : "max-w-6xl")}>{children}</div>
       </main>
     </div>
   );

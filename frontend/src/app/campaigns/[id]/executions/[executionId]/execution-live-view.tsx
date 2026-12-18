@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
 import { AnswerQuestionsCard } from "@/components/answer-questions-card";
 import { AssetCard } from "@/components/asset-card";
+import { CommercialRationale } from "@/components/commercial-rationale";
+import { FirstEmailFeedback } from "@/components/first-email-feedback";
 import { ConfirmDialog, useConfirm } from "@/components/confirm-dialog";
 import { CopyAllButton } from "@/components/copy-all-button";
 import { Disclosure } from "@/components/disclosure";
@@ -27,10 +29,11 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useExecutionStream } from "@/hooks/use-execution-stream";
 import { api } from "@/lib/api-client";
 import { formatDuration } from "@/lib/format";
+import { splitEmail } from "@/lib/email-parts";
 import { reduceRun, runsPerRole } from "@/lib/run-timeline";
 import { ROLE_CATALOG } from "@/lib/specialists";
 import { cn } from "@/lib/utils";
-import type { Campaign, ExecutionStatus, GeneratedAsset } from "@/lib/types";
+import type { Campaign, CampaignResult, CampaignExecution, ExecutionStatus, GeneratedAsset } from "@/lib/types";
 import { refreshPage } from "@/lib/page-data";
 import { activityLabel, emailDelivery, executionReview, isEditorial, problemText } from "@/lib/product-progress";
 
@@ -97,15 +100,20 @@ function reportFromResult(result: Record<string, unknown> | null): StoredReport 
 /** Averaged over the emails somebody actually read. A missing read is not a
  * zero and not a pass, and folding it in either way reports a number no
  * reader gave. Mirrors CampaignReport.average_pull. */
-function averagePull(report: StoredReport): number {
-  const scored = report.emails.filter((line) => line.read_reported !== false);
-  if (scored.length === 0) return 0;
+function hasReaderScore(line: StoredReport["emails"][number]): boolean {
+  return line.read_reported !== false && (line.read_reported === true || Boolean(line.reader_verdicts?.length))
+    && Number.isFinite(line.pull);
+}
+
+function averagePull(report: StoredReport): number | null {
+  const scored = report.emails.filter(hasReaderScore);
+  if (scored.length === 0) return null;
   return scored.reduce((total, line) => total + line.pull, 0) / scored.length;
 }
 
 function belowFloor(report: StoredReport): number[] {
   return report.emails
-    .filter((line) => line.read_reported !== false && line.landed === false)
+    .filter((line) => hasReaderScore(line) && line.landed === false)
     .map((line) => line.position);
 }
 
@@ -130,9 +138,14 @@ export function ExecutionLiveView({
   initialStatus,
   initialAssets,
   initialResult,
+  initialCommercialSources,
+  initialDeliveryStatus,
   initialErrorMessage,
   initialQuotaMessage,
   initialQuotaRole,
+  initialResumeMessage,
+  initialResumeRole,
+  initialArgumentId,
   startedAt,
   completedAt,
 }: {
@@ -145,9 +158,14 @@ export function ExecutionLiveView({
   initialStatus: ExecutionStatus;
   initialAssets: GeneratedAsset[];
   initialResult: Record<string, unknown> | null;
+  initialCommercialSources?: CampaignResult["commercial_sources"];
+  initialDeliveryStatus: CampaignExecution["delivery_status"];
   initialErrorMessage: string | null;
   initialQuotaMessage: string | null;
   initialQuotaRole: string | null;
+  initialResumeMessage: string | null;
+  initialResumeRole: string | null;
+  initialArgumentId?: string;
   startedAt: string | null;
   completedAt: string | null;
 }) {
@@ -162,20 +180,23 @@ export function ExecutionLiveView({
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage);
   const [cancelling, setCancelling] = useState(false);
   const confirmStop = useConfirm();
-  const restart = useRunLauncher(campaignId, "restart");
+  const restart = useRunLauncher(campaignId, "restart", initialArgumentId);
   const [now, setNow] = useState(() => Date.now());
 
-  const { events, phase, refresh, updatedAt } = useExecutionStream(executionId, !TERMINAL.includes(initialStatus));
+  const { events, phase, refresh, updatedAt, snapshotStatus } = useExecutionStream(executionId, !TERMINAL.includes(initialStatus));
   const run = useMemo(() => reduceRun(events), [events]);
 
-  const status = run.finalStatus ?? initialStatus;
+  const status = run.finalStatus ?? snapshotStatus ?? initialStatus;
   const isLive = !TERMINAL.includes(status);
   const currentFinal = finalSnapshot?.id === executionId ? finalSnapshot : null;
   const currentResult = currentFinal?.result ?? initialResult;
-  const quotaMessage = isLive ? null : currentFinal?.quota_resume_message ?? initialQuotaMessage;
-  const quotaRole = currentFinal?.quota_resume_role ?? initialQuotaRole;
-  const waitingForExport = Boolean(quotaMessage) && assets.length === 0;
-  const savedDraft = waitingForExport && quotaRole === "claim_reviewer";
+  const commercialSources = currentFinal?.commercial_sources ?? initialCommercialSources;
+  const runDeliveryStatus = currentFinal?.delivery_status ?? initialDeliveryStatus;
+  const pausedByQuota = Boolean(currentFinal?.quota_resume_message ?? initialQuotaMessage);
+  const resumeMessage = isLive ? null : currentFinal?.resume_message ?? currentFinal?.quota_resume_message ?? initialResumeMessage ?? initialQuotaMessage;
+  const resumeRole = currentFinal?.resume_role ?? currentFinal?.quota_resume_role ?? initialResumeRole ?? initialQuotaRole;
+  const waitingForExport = Boolean(resumeMessage) && assets.length === 0;
+  const savedDraft = waitingForExport && resumeRole === "claim_reviewer";
   const review = executionReview(status, currentResult, errorMessage);
   const needsReview = review.needsReview;
   const report = reportFromResult(currentResult);
@@ -201,7 +222,7 @@ export function ExecutionLiveView({
   }, [deliveredCount, executionId]);
 
   useEffect(() => {
-    if (run.finalStatus === null) return;
+    if (!TERMINAL.includes(status)) return;
     api
       .getExecutionResult(executionId)
       .then((result) => {
@@ -211,7 +232,7 @@ export function ExecutionLiveView({
       })
       .catch(() => undefined);
     refreshPage();
-  }, [run.finalStatus, executionId, router]);
+  }, [status, executionId, router]);
 
   async function handleCancel() {
     setCancelling(true);
@@ -236,9 +257,14 @@ export function ExecutionLiveView({
     report !== null && (report.contract_violations.length > 0 || verdictsBelow.length > 0);
   const toLookAt = verdictsBelow.length + (report?.contract_violations.length ?? 0);
   const acquisitionEmail = assets.find((asset) => asset.asset_type === "email");
-  const deliveredBrief = acquisitionEmail?.asset_metadata?.selected_brief as { next_step_url?: unknown } | undefined;
-  const deliveredDestination = typeof deliveredBrief?.next_step_url === "string"
-    && /^https?:\/\//i.test(deliveredBrief.next_step_url) ? deliveredBrief.next_step_url : null;
+  const feedbackEmail = status === "completed" ? assets.find((asset) => asset.asset_type === "email"
+    && asset.content.trim() && asset.asset_metadata?.sequence_review_pending !== true) : undefined;
+  const acquisitionBrief = acquisitionEmail?.asset_metadata?.selected_brief as { own_offer_acquisition?: boolean; affiliate_purchase?: boolean; next_step_url?: unknown } | undefined;
+  const singleAcquisition = !isLive && assets.length === 1 && !!acquisitionEmail
+    && (campaign?.intent?.objective === "acquisition" || Boolean(acquisitionBrief?.own_offer_acquisition || acquisitionBrief?.affiliate_purchase));
+  const coldScore = report && report.reads_expected !== false && !hasEdits ? averagePull(report) : null;
+  const deliveredDestination = typeof acquisitionBrief?.next_step_url === "string"
+    && /^https?:\/\//i.test(acquisitionBrief.next_step_url) ? acquisitionBrief.next_step_url : null;
 
   const deliverables = (
     <section aria-labelledby="deliverables-title" className="space-y-4">
@@ -247,7 +273,7 @@ export function ExecutionLiveView({
           <h2 id="deliverables-title" className="font-display text-[1.875rem] leading-tight">
             {assets.length === 0
               ? "Your emails"
-              : `Your ${assets.length === 1 ? "email" : `${assets.length} emails`}`}
+              : singleAcquisition ? "Your acquisition email" : `Your ${assets.length === 1 ? "email" : `${assets.length} emails`}`}
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
             {isLive
@@ -257,8 +283,8 @@ export function ExecutionLiveView({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <CopyAllButton assets={assets} />
-          <ExportAllButton assets={assets} />
+          <CopyAllButton assets={assets} executionId={executionId} />
+          {(!acquisitionEmail || assets.length > 1) && <ExportAllButton assets={assets} executionId={executionId} />}
           {!isLive && acquisitionEmail && campaign?.brand_id && !campaign.channel
             && campaign.intent?.objective === "acquisition" && (
               <NewCampaignDialog acquisitionOnly
@@ -299,23 +325,32 @@ export function ExecutionLiveView({
           const line = report?.emails.find((email) => email.position === asset.position);
           const missingLink = asset.asset_metadata?.affiliate_link_missing === true
             || asset.asset_metadata?.acquisition_link_missing === true;
-          const deliveryStatus = missingLink ? "correction_required"
+          const approvedEdit = asset.asset_metadata?.edited === true
+            && (asset.asset_metadata.semantic_review as { approved?: boolean } | undefined)?.approved === true;
+          const deliveryStatus = missingLink || asset.asset_metadata?.sequence_review_pending === true ? "correction_required"
+            : approvedEdit && !isLive ? "ready"
             : line && !isLive && asset.asset_metadata?.edited !== true
               ? emailDelivery(line, report?.reads_expected)
-              : undefined;
+              : !isLive && runDeliveryStatus ? runDeliveryStatus : undefined;
+          const parts = singleAcquisition ? splitEmail(asset.content) : null;
           return (
             <AssetCard
               key={asset.id}
               asset={asset}
-              recipientPreview={!isLive && campaign?.intent?.objective === "acquisition" && !campaign.channel}
+              recipientPreview={singleAcquisition || (!isLive && campaign?.intent?.objective === "acquisition" && !campaign.channel)}
               // Only once the run is over: the sequence pass could overwrite an earlier edit.
               executionId={isLive ? undefined : executionId}
+              trackingExecutionId={executionId}
               onAssetChange={replaceAsset}
               deliveryStatus={deliveryStatus}
+              shareAllowed={runDeliveryStatus === "ready" || runDeliveryStatus === "ready_with_suggestions"}
+              commercialRationale={parts && asset.asset_metadata?.selected_brief ? <CommercialRationale asset={asset} parts={parts}
+                intelligence={currentResult?.intelligence} sources={commercialSources} /> : undefined}
             />
           );
         })
       )}
+      {feedbackEmail && <FirstEmailFeedback key={feedbackEmail.id} executionId={executionId} asset={feedbackEmail} />}
     </section>
   );
 
@@ -348,7 +383,7 @@ export function ExecutionLiveView({
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Run"
+        eyebrow={singleAcquisition ? "Acquisition email" : "Run"}
         title={campaignName ?? "Your material"}
         documentTitle={campaignName ? `Run · ${campaignName}` : "Run"}
         backTo={{ href: `/campaigns/${campaignId}`, label: campaignName ?? "Back to campaign" }}
@@ -364,15 +399,15 @@ export function ExecutionLiveView({
               Needs your answers
             </span>
           ) : (
-            <StatusBadge status={status} warning={needsReview || Boolean(quotaMessage)}
-              label={quotaMessage ? "Paused by quota" : review.label} />
+            <StatusBadge status={status} warning={needsReview || Boolean(resumeMessage)}
+              label={resumeMessage ? pausedByQuota ? "Paused by quota" : "Paused" : review.label} />
           )}
-          <span className="tabular-nums" title="Wall-clock time">
+          {!singleAcquisition && startedAt && (isLive || currentFinal?.completed_at || completedAt) && <span className="tabular-nums" title="Wall-clock time">
             {isLive ? "Running for" : "Took"} {formatDuration(elapsedMs)}
-          </span>
-          <span className="tabular-nums">
+          </span>}
+          {!singleAcquisition && run.steps.length > 0 && <span className="tabular-nums">
             {run.steps.length} step{run.steps.length === 1 ? "" : "s"}
-          </span>
+          </span>}
           <ConnectionIndicator phase={phase} updatedAt={updatedAt} />
         </>}
         actions={<>
@@ -409,7 +444,7 @@ export function ExecutionLiveView({
               />
             </>
           )}
-          {quotaMessage ? (
+          {resumeMessage ? (
             <>
               <Button variant="ghost" size="sm" disabled={restart.busy} onClick={restart.run}>
                 {restart.busy ? "Starting…" : "Start over"}
@@ -428,15 +463,15 @@ export function ExecutionLiveView({
         </>}
       />
 
-      {quotaMessage && <Notice tone="warning" title={waitingForExport ? "Generation paused by quota" : "Email ready · improvement paused"}>
-        <p>{quotaMessage}</p>
-        {quotaRole && <p>Interrupted while {activityLabel(quotaRole).toLowerCase()}.</p>}
+      {resumeMessage && <Notice tone="warning" title={waitingForExport ? pausedByQuota ? "Generation paused by quota" : "Generation paused" : "Email ready · improvement paused"}>
+        <p>{resumeMessage}</p>
+        {resumeRole && <p>Interrupted while {activityLabel(resumeRole).toLowerCase()}.</p>}
         <p>{waitingForExport
           ? "Your sources and campaign setup are saved. Resume generation to continue with the work already completed."
           : "You can export the approved email now. Resume generation to finish checking the improvement."}</p>
       </Notice>}
 
-      {needsReview && !quotaMessage && <Notice tone="warning" title="Correction required">
+      {needsReview && !resumeMessage && <Notice tone="warning" title="Correction required">
         <ul className="list-inside list-disc">{review.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
         {corrections.length > 0 && (
           <ul className="mt-2 list-inside list-disc">
@@ -447,7 +482,7 @@ export function ExecutionLiveView({
         )}
         {hasEdits && <p className="mt-2">The run reviewed the original drafts. Open Adjust to see the checks for an edited version.</p>}
       </Notice>}
-      {status === "completed" && suggestions.length > 0 && (
+      {!singleAcquisition && status === "completed" && suggestions.length > 0 && (
         <Notice title="Editorial suggestions">
           <ul className="list-inside list-disc">
             {suggestions.slice(0, 5).map(({ position, issue }) => (
@@ -456,6 +491,8 @@ export function ExecutionLiveView({
           </ul>
         </Notice>
       )}
+
+      {singleAcquisition && deliverables}
 
       {/* A run that stopped to ask is not a failure, and showing it as one -
           a red box with the questions crammed into an error string - is what
@@ -467,7 +504,7 @@ export function ExecutionLiveView({
           brandId={brandId}
         />
       ) : (
-        errorMessage && !quotaMessage && (
+        errorMessage && !resumeMessage && (
           <Notice tone="danger" title="This run stopped">
             {problemText(errorMessage)}
           </Notice>
@@ -529,17 +566,17 @@ export function ExecutionLiveView({
                 : hasEdits
                 ? "An edited version is selected. Its source review is available on the email."
                 : report.reads_expected === false
-                ? report.delivered > 0 ? "The delivered copy passed its independent source review." : null
+                ? report.emails.length > 0 && report.emails.every((line) => line.clean === true) ? "The delivered copy passed its recorded checks." : null
                 : needsAttention
                   ? `${toLookAt} thing${toLookAt === 1 ? "" : "s"} to look at before you send - see “How the copy tested” below.`
-                  : "Every email passed its checks and its cold read."}
+                  : coldScore !== null ? "Every email passed its checks and its cold read." : "See the recorded checks below."}
             </p>
           </div>
           {/* A channel no cold reader has ever read has no score, and a 0.0
               here would be read as one. */}
-          {report.reads_expected !== false && !hasEdits && !waitingForExport && (
+          {coldScore !== null && !waitingForExport && (
             <div className="flex items-center gap-4 sm:shrink-0 sm:border-l sm:border-white/[0.07] sm:pl-8">
-              <ScoreRing value={averagePull(report)} label="Average cold-read score" />
+              <ScoreRing value={coldScore} label="Average cold-read score" />
               <div>
                 <p className="text-sm font-medium">Cold-read score</p>
                 <p className="mt-0.5 max-w-[11rem] text-[0.6875rem] leading-relaxed text-muted-foreground">
@@ -559,17 +596,25 @@ export function ExecutionLiveView({
           {behindTheScenes}
           {deliverables}
         </>
-      ) : (
+      ) : !singleAcquisition ? (
         deliverables
+      ) : null}
+
+      {singleAcquisition && status === "completed" && suggestions.length > 0 && (
+        <Notice title="Editorial suggestions">
+          <ul className="list-inside list-disc">{suggestions.slice(0, 5).map(({ issue }) => (
+            <li key={issue}>{issue.replace(/^Editorial (note|review requested): /, "")}</li>
+          ))}</ul>
+        </Notice>
       )}
 
       {report && !waitingForExport && (
         <Disclosure
-          title="How the copy tested"
+          title={hasEdits ? "Original generation checks" : "How the copy tested"}
           summary={
             needsAttention
               ? `${toLookAt} thing${toLookAt === 1 ? "" : "s"} to look at before you send`
-              : "Scores, rewrites and checks for each email"
+              : coldScore !== null ? "Reader assessments, rewrites and checks" : "Recorded checks and revisions"
           }
           tone={needsAttention ? "attention" : "default"}
           defaultOpen={needsAttention}
@@ -580,8 +625,8 @@ export function ExecutionLiveView({
                 <li key={line.position} className="tabular-nums">
                   #{line.position} &ldquo;{line.subject}&rdquo; -{" "}
                   {report.reads_expected === false
-                    ? "source review passed"
-                    : line.read_reported === false
+                    ? line.clean === true ? "recorded checks passed" : "review needed"
+                    : !hasReaderScore(line)
                     ? "no cold reader reported back"
                     : `${line.pull.toFixed(0)}/10`}{" "}
                   after {line.revisions} rewrite{line.revisions === 1 ? "" : "s"}
@@ -640,7 +685,7 @@ export function ExecutionLiveView({
 
       {/* The number above says something is wrong; this says what. Both come
           from the same already-paid-for cold read. */}
-      {report && report.reads_expected !== false && <ReaderVerdictCard emails={report.emails} />}
+      {report && report.reads_expected !== false && <ReaderVerdictCard emails={report.emails.filter((line) => !editedPositions.has(line.position))} />}
 
       {run.knowledge && (
         <Disclosure
@@ -700,7 +745,7 @@ export function ExecutionLiveView({
       {!isLive && (
         <Disclosure
           title="Campaign progress"
-          summary={`Every step the team took - ${run.steps.length} step${run.steps.length === 1 ? "" : "s"}`}
+          summary={run.steps.length > 0 ? `${run.steps.length} recorded step${run.steps.length === 1 ? "" : "s"}` : "Saved campaign activity"}
         >
           {behindTheScenes}
         </Disclosure>

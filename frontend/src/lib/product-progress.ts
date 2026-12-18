@@ -3,18 +3,26 @@ import type { CampaignExecution, MarketJob } from "./types";
 const PREPARATION_STEPS = [
   ["sources", "Read the offer sources"],
   ["product", "Verify the product facts"],
+  ["offer_review", "Confirm the offer"],
   ["alternatives", "Check competing offers"],
   ["buyers", "Identify potential buyers"],
   ["fit", "Match the offer to a buyer"],
+  ["audience_review", "Choose the audience"],
   ["brief", "Prepare the email brief"],
 ] as const;
 
-export function firstCampaignProgress(job: Pick<MarketJob, "state" | "preparation_steps">) {
+export function firstCampaignProgress(job: Pick<MarketJob, "state" | "preparation_steps" | "review_offer_first">) {
   const steps = job.preparation_steps ?? {};
-  return PREPARATION_STEPS.map(([id, label]) => {
+  return PREPARATION_STEPS.filter(([id]) => job.review_offer_first || (id !== "offer_review" && id !== "audience_review")).map(([id, label]) => {
     const state = steps[id] ?? ("pending" as const);
     return { id, label, state: state === "running" && job.state !== "running" ? ("stopped" as const) : state };
   });
+}
+
+export function preparationQuotaMessage(message: string | null | undefined): string | null {
+  if (!message || !/\b(?:quota|usage limit|rate limit|session limit|credit limit|monthly job limit)\b/i.test(message)) return null;
+  const reset = message.match(/\bresets\s+(\d{1,2}:\d{2}\s*(?:am|pm)?(?:\s*\([\w/-]+\))?)/i)?.[1].trim();
+  return `The preparation reached a usage limit. ${reset ? `Try again after ${reset}.` : "Try again when access is available."} Completed research is saved.`;
 }
 
 /** Presentation only: keep diagnostics intact, but describe work in customer terms.

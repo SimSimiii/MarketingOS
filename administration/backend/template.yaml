@@ -56,6 +56,10 @@ Parameters:
       The platform's PASSWORD_PEPPER, so an operator can create a test account
       whose password the platform verifies. Blank turns that feature off. The
       platform's signing secret is never given to this stack.
+  PlatformAppUrl:
+    Type: String
+    Default: ""
+    Description: Public MarketingOS app origin used for private beta invitation links.
 
   AdminCorsOrigins:
     Type: String
@@ -136,6 +140,7 @@ Globals:
         ADMIN_CORS_ORIGINS: !Ref AdminCorsOrigins
         ADMIN_PLAN_PRICES: !Ref AdminPlanPrices
         PLATFORM_PASSWORD_PEPPER: !Ref PlatformPasswordPepper
+        PLATFORM_APP_URL: !Ref PlatformAppUrl
         # The HTTP API's stage, which API Gateway leaves at the front of every
         # path. admin.main strips it before FastAPI routes.
         API_GATEWAY_BASE_PATH: !Sub '/${Environment}'

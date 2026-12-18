@@ -7,10 +7,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session
 
-from .. import service
+from .. import beta_tracking, service
 from ..auth import CurrentAdminDep
 from ..db import get_session
-from ..schemas import OverviewResponse, TimeseriesResponse
+from ..schemas import BetaTrackingRead, OverviewResponse, TimeseriesResponse
 
 router = APIRouter(prefix="/api", tags=["overview"])
 
@@ -20,6 +20,11 @@ def get_overview(
     session: Annotated[Session, Depends(get_session)], _: CurrentAdminDep
 ) -> OverviewResponse:
     return service.overview(session)
+
+
+@router.get("/beta-tracking", response_model=BetaTrackingRead)
+def get_beta_tracking(session: Annotated[Session, Depends(get_session)], _: CurrentAdminDep) -> BetaTrackingRead:
+    return beta_tracking.tracking(session)
 
 
 @router.get("/stats/timeseries", response_model=TimeseriesResponse)

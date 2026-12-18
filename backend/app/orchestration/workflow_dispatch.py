@@ -14,9 +14,9 @@ from app.marketing.policy import resolve_policy
 from app.models.campaign import Campaign
 from app.models.campaign_execution import CampaignExecution
 from app.models.campaign_run_state import CampaignRunState
-from app.models.enums import ExecutionStatus, UserStatus
+from app.models.enums import ExecutionStatus
 from app.models.user import User
-from app.runtime.work_limits import WorkLimitError
+from app.runtime.work_limits import WorkLimitError, charge_account_job, refund_account_job
 
 _local_lock = threading.Lock()
 
@@ -69,18 +69,9 @@ def launch(campaign, ai_provider, engine, **kwargs):
         if len(owners) >= settings.max_concurrent_jobs or owners.count(campaign.owner_id) >= settings.max_jobs_per_account:
             raise WorkLimitError("The maximum number of running jobs has been reached.")
         now = datetime.now(UTC)
-        period = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         user = db.exec(select(User).where(User.id == campaign.owner_id).with_for_update()).first() if campaign.owner_id else None
         if user:
-            if user.status == UserStatus.SUSPENDED:
-                raise WorkLimitError("This account is unavailable.", 403)
-            if user.quota_reset_at is None or user.quota_reset_at.replace(tzinfo=UTC) < period:
-                user.runs_used = 0
-                user.quota_reset_at = period
-            if user.monthly_run_quota and user.runs_used >= user.monthly_run_quota:
-                raise WorkLimitError("Monthly job quota reached.")
-            user.runs_used += 1
-            db.add(user)
+            charge_account_job(db, user, now)
         policy = resolve_policy((campaign.policy or {}).get("preset"), {
             k: v for k, v in (campaign.policy or {}).items() if k != "preset"
         } or None)
@@ -211,9 +202,7 @@ def recover(db, execution_id, reason="A workflow step failed. Accepted emails we
         campaign = db.get(Campaign, execution.campaign_id)
         user = db.exec(select(User).where(User.id == campaign.owner_id).with_for_update()).first() if campaign and campaign.owner_id else None
         period = state.created_at.replace(day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
-        if user and user.quota_reset_at and user.quota_reset_at.replace(tzinfo=UTC) == period:
-            user.runs_used = max(0, user.runs_used - 1)
-            db.add(user)
+        refund_account_job(db, user, period)
     if state:
         state.abort_reason = execution.error_message
         state.inflight_step = None
