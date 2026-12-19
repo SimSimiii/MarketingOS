@@ -65,6 +65,19 @@ def test_topic_research_does_not_turn_missing_prospect_signals_into_contact_admi
                         workflow=audience.workflow, need=audience.need).admission(allow_topic_research=True).researchable
 
 
+def test_cartographer_can_research_a_concrete_buyer_problem_without_a_prospecting_venue():
+    audience = concrete(
+        where=[], organization="Small startup teams with a live offer",
+        workflow="Preparing their first customer acquisition campaign",
+        need="Identify a specific buyer and reason to buy",
+        signals=["A live product website and a founder-led sales motion"],
+    )
+    demand = DemandMap(segments=[audience])
+    assert demand.admission_for(audience, allow_topic_research=True).researchable
+    assert not demand.admission_for(audience).researchable
+    assert not audience.model_copy(update={"signals": []}).admission(allow_topic_research=True).researchable
+
+
 @pytest.mark.parametrize("venue", ["online", "LinkedIn", "social media", "web"])
 def test_a_generic_channel_without_a_qualifier_is_not_a_venue(venue: str):
     admission = concrete(where=[venue]).admission()

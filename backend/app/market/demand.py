@@ -515,10 +515,15 @@ class AudienceSegment(BaseModel):
             useful_signals = [signal for signal in self.signals if len(signal.strip()) >= 8]
         failures: list[str] = []
         described = all(value.strip() for value in (self.organization, self.workflow, self.need))
-        manual_topic = self.added_by == "user" and all(
+        concrete_topic = all(
             len(_significant_words(value)) >= 2 for value in (self.workflow, self.need)
         )
-        topic_research = allow_topic_research and described and (bool(specific_venues) or manual_topic)
+        # A specific buyer problem with an observable signal can be researched
+        # for an acquisition email before a prospecting venue is established.
+        # User-defined topics also qualify because the sender supplied the target.
+        topic_research = allow_topic_research and described and (
+            bool(specific_venues) or (concrete_topic and (self.added_by == "user" or bool(useful_signals)))
+        )
         if not useful_signals and not topic_research:
             failures.append("No useful observable signal identifies this audience.")
         if not specific_venues and not topic_research:
