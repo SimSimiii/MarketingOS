@@ -35,10 +35,11 @@ def public_host(url: str) -> str:
 async def resolve_public(host: str) -> list[str]:
     try:
         rows = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        addresses = sorted({str(row[4][0]) for row in rows})
+        addresses = {str(row[4][0]) for row in rows}
         if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
             raise LoaderError("The URL resolves to a private or reserved address")
-        return addresses
+        # IPv4 egress is available even in deployments without an IPv6 route.
+        return sorted(addresses, key=lambda ip: (ipaddress.ip_address(ip).version, ip))
     except OSError as exc:
         raise LoaderError("The URL hostname could not be resolved") from exc
 
@@ -49,12 +50,20 @@ class PublicTransport(httpx.AsyncHTTPTransport):
         addresses = await resolve_public(host)
         # Connecting by IP prevents a second DNS answer from changing the
         # destination. Host and TLS SNI still identify the original website.
-        pinned = httpx.Request(
-            request.method, request.url.copy_with(host=addresses[0]),
-            headers=request.headers, stream=request.stream,
-            extensions={**request.extensions, "sni_hostname": host},
+        last_error: httpx.TransportError = httpx.ConnectError(
+            "No public address could be reached", request=request,
         )
-        return await super().handle_async_request(pinned)
+        for address in addresses:
+            pinned = httpx.Request(
+                request.method, request.url.copy_with(host=address),
+                headers=request.headers, stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": host},
+            )
+            try:
+                return await super().handle_async_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                last_error = exc
+        raise last_error
 
 
 def public_client() -> httpx.AsyncClient:
