@@ -80,6 +80,13 @@ def test_an_unknown_model_is_assumed_modern_and_gets_no_temperature():
     assert "temperature" not in payload
 
 
+def test_sonnet_api_honors_the_preparation_effort_hint():
+    provider = AnthropicAPIProvider(default_model="sonnet", api_key="k")
+    payload = provider._payload(_request(model="sonnet", effort="medium", max_tokens=8192))
+    assert payload["output_config"] == {"effort": "medium"}
+    assert payload["max_tokens"] == 8192
+
+
 def test_openai_withholds_temperature_from_the_reasoning_family():
     provider = OpenAIAPIProvider(default_model="gpt-5.6-sol", api_key="k")
     payload = provider._payload(_request(model="gpt-5.6-sol"))

@@ -175,6 +175,11 @@ class AnthropicAPIProvider(AIProvider):
         if model in _ACCEPTS_TEMPERATURE:
             payload["temperature"] = request.temperature
 
+        # Sonnet 5 defaults to adaptive thinking. Preserve the effort selected
+        # for compact preparation instead of spending the entire output on thought.
+        if request.effort and model in {"claude-sonnet-5", "claude-opus-5"}:
+            payload["output_config"] = {"effort": request.effort}
+
         if request.tools:
             payload["tools"] = [
                 _SERVER_TOOLS[tool] for tool in dict.fromkeys(request.tools)
@@ -205,6 +210,9 @@ class AnthropicAPIProvider(AIProvider):
         text = "".join(
             block.text for block in message.content if getattr(block, "type", "") == "text"
         )
+        if getattr(message, "stop_reason", None) in {"max_tokens", "pause_turn"}:
+            logger.info("Anthropic role %s stopped with %s (%s output tokens; %s text characters)",
+                        request.role, message.stop_reason, _usage(message.usage).output_tokens, len(text))
         return AIResponse(content=text, model=message.model, usage=_usage(message.usage))
 
     async def stream(self, request: AIRequest) -> AsyncIterator[str]:

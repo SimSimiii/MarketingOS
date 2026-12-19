@@ -306,6 +306,8 @@ class ModelSession:
                     f"--- what you sent ---\n{response}\n--- end ---\n\n"
                     "Respond again with ONLY the JSON object, nothing before or after it."
                 )
+                if not response.strip():
+                    message += f"\n\nOriginal task and schema:\n{task}\n{_schema_text(schema)}"
 
         raise OutputValidationError(
             f"Role '{role}' did not return valid {schema.__name__} JSON after "
@@ -437,6 +439,13 @@ class ModelSession:
                     provider=type(self._provider).__name__,
                     missing=[str(tool) for tool in missing],
                 )
+        from app.core.config import get_settings
+
+        # Sonnet 5 includes adaptive thinking in the API's output limit.
+        # Keep a bounded allowance for both reasoning and the requested answer.
+        max_tokens = 4096
+        if get_settings().ai_billing == "api" and model in {"sonnet", "claude-sonnet-5"}:
+            max_tokens = 12_288 if wanted else 8192
         request = AIRequest(
             system_prompt=system,
             messages=[AIMessage(role="user", content=task)],
@@ -447,6 +456,7 @@ class ModelSession:
             image=image,
             max_turns=max_turns,
             effort=self._effort,
+            max_tokens=max_tokens,
         )
         replay_key = None
         if self.completed_responses is not None and not wanted and image is None:
