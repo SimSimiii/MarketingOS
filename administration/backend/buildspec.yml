@@ -75,9 +75,15 @@ phases:
   build:
     commands:
       - cd $CODEBUILD_SRC_DIR/administration/backend
-      - sam build --config-file /tmp/admin-samconfig.resolved.yaml --config-env ci
+      - |
+        LAMBDA_SOURCE=$(mktemp -d)
+        cp -R admin app scripts "$LAMBDA_SOURCE/"
+        cp template.yaml requirements.txt "$LAMBDA_SOURCE/"
+        sam build --template-file "$LAMBDA_SOURCE/template.yaml" --build-dir "$CODEBUILD_SRC_DIR/administration/backend/.aws-sam/build" --config-file /tmp/admin-samconfig.resolved.yaml --config-env ci
+      - python $CODEBUILD_SRC_DIR/backend/scripts/check_lambda_bundle.py .aws-sam/build
       - |
         sam deploy \
+          --template-file .aws-sam/build/template.yaml \
           --config-file /tmp/admin-samconfig.resolved.yaml \
           --config-env ci \
           --no-confirm-changeset \

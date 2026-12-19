@@ -52,7 +52,8 @@ ci:
       # This stack's own bucket rather than resolve_s3, which makes SAM
       # create and manage an aws-sam-cli-managed-default stack per region -
       # one with no lifecycle rule, so every bundle ever built stays in it.
-      # iac/pipeline.yaml sets SAM_ARTIFACT_BUCKET and expires them at 30 days.
+      # iac/pipeline.yaml sets SAM_ARTIFACT_BUCKET and retains the current
+      # deployment objects so CloudFormation can roll back older releases.
       s3_bucket: ${SAM_ARTIFACT_BUCKET}
       parameter_overrides:
         - 'Environment=${ENVIRONMENT}'

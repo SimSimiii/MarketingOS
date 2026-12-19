@@ -81,13 +81,21 @@ phases:
   build:
     commands:
       - cd $CODEBUILD_SRC_DIR/backend
+      # Stage only runtime inputs. Historical databases and test artifacts can
+      # be present in a checkout, even when they are tracked by Git.
+      - |
+        LAMBDA_SOURCE=$(mktemp -d)
+        cp -R app alembic prompts "$LAMBDA_SOURCE/"
+        cp template.yaml requirements.txt alembic.ini campaign.asl.json lambda_handler.py step_handlers.py migrate.py "$LAMBDA_SOURCE/"
+        sam build --template-file "$LAMBDA_SOURCE/template.yaml" --build-dir "$CODEBUILD_SRC_DIR/backend/.aws-sam/build" --config-file /tmp/samconfig.resolved.yaml --config-env ci
       # --use-container builds the dependencies against the Lambda image, which
       # matters for anything with a compiled wheel (psycopg, Pillow, bcrypt):
       # a wheel built on the CodeBuild host is the wrong ABI for the arm64
       # runtime and fails at import, not at build.
-      - sam build --config-file /tmp/samconfig.resolved.yaml --config-env ci
+      - python scripts/check_lambda_bundle.py .aws-sam/build
       - |
         sam deploy \
+          --template-file .aws-sam/build/template.yaml \
           --config-file /tmp/samconfig.resolved.yaml \
           --config-env ci \
           --no-confirm-changeset \

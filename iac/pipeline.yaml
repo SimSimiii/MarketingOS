@@ -247,12 +247,12 @@ Resources:
         Status: Enabled
       LifecycleConfiguration:
         Rules:
-          # Every deploy writes a new bundle and never reads the old one again.
-          # Without this the bucket grows by the size of the dependency tree on
-          # every single build, forever, and nobody notices until the bill does.
-          - Id: ExpireOldBundles
+          # CloudFormation needs existing object keys even months later when
+          # rolling back a deployment. Retain the current versions and expire
+          # only superseded versions. Prune unused keys after checking all
+          # deployed stack templates, rather than deleting by age.
+          - Id: ExpireSupersededBundleVersions
             Status: Enabled
-            ExpirationInDays: 30
             NoncurrentVersionExpirationInDays: 7
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 3
