@@ -36,9 +36,9 @@ export function FirstCampaignOfferReview({ review, focus, busy, onContinue }: {
   return (
     <section aria-labelledby="offer-review-title" className="space-y-5">
       <div>
-        <h3 id="offer-review-title" className="text-lg font-semibold">What we understood about your offer</h3>
+        <h3 id="offer-review-title" className="text-lg font-semibold">Confirm what you sell</h3>
         <p className="mt-1 text-muted-foreground">
-          Check what you want to promote before we look for potential buyers.
+          We’ve read your website. Check the summary below; if it matches the offer you want to promote, confirm it to find potential buyers.
         </p>
       </div>
       <p className="rounded-lg border bg-muted/30 p-4 leading-relaxed">
@@ -96,7 +96,7 @@ export function FirstCampaignOfferReview({ review, focus, busy, onContinue }: {
       ) : (
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={busy} onClick={() => void onContinue(focus, "")}>
-            {busy ? "Starting…" : "Find audiences"}
+              {busy ? "Starting…" : "Confirm offer & find audiences"}
           </Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => {
             setCorrection(focus);

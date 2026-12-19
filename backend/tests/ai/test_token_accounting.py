@@ -141,6 +141,13 @@ def test_an_unknown_model_falls_back_instead_of_raising():
     )
 
 
+def test_sonnet_api_receipt_uses_current_model_rate_and_search_fees():
+    usage = AIUsage(input_tokens=1_000, output_tokens=1_000,
+                    cache_read_input_tokens=1_000, cache_creation_input_tokens=1_000,
+                    web_search_calls=3)
+    assert usage_cost_usd("claude-sonnet-5", usage) == pytest.approx(0.0447)
+
+
 @pytest.mark.parametrize(("uncached", "cached", "expected"), [
     (1_000, 1_000, 0.0121),
     (2_000, 271_000, 0.0772),

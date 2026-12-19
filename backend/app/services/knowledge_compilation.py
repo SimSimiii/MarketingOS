@@ -56,10 +56,15 @@ class CompilationJob(CompilationStatus):
     calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cost_usd: float = 0.0
 
     @field_serializer("input_tokens", "output_tokens")
     def hide_tokens(self, value: int) -> int:
         return 0 if get_settings().credit_billing_enabled else value
+
+    @field_serializer("cost_usd")
+    def hide_cost(self, value: float) -> float:
+        return 0.0 if get_settings().credit_billing_enabled else value
 
     def say(self, message: str) -> None:
         self.message = message
@@ -69,6 +74,7 @@ class CompilationJob(CompilationStatus):
         self.calls += 1
         self.input_tokens += call.billable_input_tokens
         self.output_tokens += call.output_tokens
+        self.cost_usd += call.cost_usd
         if get_settings().credit_billing_enabled:
             self.log.append("Knowledge compiler · step completed")
             return

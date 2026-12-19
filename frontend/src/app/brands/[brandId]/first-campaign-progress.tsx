@@ -90,6 +90,9 @@ export function FirstCampaignProgress({ job, connectionLost }: {
   const active = steps.filter(({ state }) => state === "running").map(({ label }) => label);
   const quota = preparationQuotaMessage(job.error);
   const running = job.state === "running";
+  const next = job.preparation_steps?.offer_review === "ready" || job.preparation_steps?.offer_review === "reused"
+    ? job.selected_audience ? "Review the buying argument and write your email." : "Choose the recommended audience."
+    : job.review_offer_first ? "Confirm the summary of your offer." : "Review the prepared buying argument.";
   return (
     <div className="space-y-4">
       <div role="status" className="space-y-2">
@@ -113,7 +116,10 @@ export function FirstCampaignProgress({ job, connectionLost }: {
         </ol>
       </div>
       <PreparationDiscoveries job={job} />
-      {running && <p className="text-xs text-muted-foreground">You can close this page and return to your brand’s overview. Completed results are saved as the work progresses.</p>}
+      {running && <div className="rounded-lg border border-violet-400/25 bg-violet-400/5 p-3">
+        <p className="font-medium">Next: {next}</p>
+        <p className="mt-1 text-xs text-muted-foreground">This page updates automatically. You can close it and return later; completed work is saved.</p>
+      </div>}
     </div>
   );
 }

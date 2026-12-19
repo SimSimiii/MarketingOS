@@ -989,6 +989,8 @@ class CampaignOrchestrator:
         if result.message is not None:
             self._persist_message(execution, result, fallback)
             return
+        existing = {asset.position: asset for asset in self._generated_assets.list_by_execution(execution.id)
+                    if asset.asset_type == AssetType.EMAIL}
         for outcome in result.outcomes:
             email: Email = outcome.email
             agent_execution_id = observer.writer_rows.get(email.position, fallback)
@@ -998,35 +1000,41 @@ class CampaignOrchestrator:
             content, content_html, tier = self.render_email(
                 campaign, email, outcome.selected_brief, result.artifacts
             )
-            self._generated_assets.create(
-                GeneratedAsset(
-                    campaign_execution_id=execution.id,
-                    agent_execution_id=agent_execution_id,
-                    asset_type=AssetType.EMAIL,
-                    title=email.subject,
-                    content=content,
-                    content_html=content_html,
-                    position=email.position,
-                    asset_metadata={
-                        **email.model_dump(mode="json"),
-                        "pull": outcome.best.read.pull,
-                        "semantic_review": outcome.best.gates.semantic_review,
-                        "affiliate_link_missing": outcome.selected_brief.affiliate_purchase and not campaign.cta_url,
-                        "acquisition_link_missing": outcome.selected_brief.own_offer_acquisition
-                        and outcome.selected_brief.destination_kind == "web"
-                        and not outcome.selected_brief.next_step_url,
-                        "revisions": len(outcome.versions) - 1,
-                        "single_idea": outcome.selected_brief.single_idea,
-                        "evidence_ids": outcome.selected_brief.evidence_ids,
-                        "tier": tier.value,
-                        "sequence_review_pending": result.sequence is None and bool(result.abort_reason),
-                        # The slot as it was finally written - after any
-                        # pivot - so an edit made after the run is checked
-                        # against the argument this email actually makes.
-                        "selected_brief": outcome.selected_brief.model_dump(mode="json"),
-                    },
-                )
+            asset = GeneratedAsset(
+                campaign_execution_id=execution.id,
+                agent_execution_id=agent_execution_id,
+                asset_type=AssetType.EMAIL,
+                title=email.subject,
+                content=content,
+                content_html=content_html,
+                position=email.position,
+                asset_metadata={
+                    **email.model_dump(mode="json"),
+                    "pull": outcome.best.read.pull,
+                    "semantic_review": outcome.best.gates.semantic_review,
+                    "affiliate_link_missing": outcome.selected_brief.affiliate_purchase and not campaign.cta_url,
+                    "acquisition_link_missing": outcome.selected_brief.own_offer_acquisition
+                    and outcome.selected_brief.destination_kind == "web"
+                    and not outcome.selected_brief.next_step_url,
+                    "revisions": len(outcome.versions) - 1,
+                    "single_idea": outcome.selected_brief.single_idea,
+                    "evidence_ids": outcome.selected_brief.evidence_ids,
+                    "tier": tier.value,
+                    "sequence_review_pending": result.sequence is None and bool(result.abort_reason),
+                    # Preserve the selected brief for subsequent checks and edits.
+                    "selected_brief": outcome.selected_brief.model_dump(mode="json"),
+                },
             )
+            # Finalization may follow recovery of an accepted text draft. Keep
+            # its identity (including export receipts), and commit the asset
+            # and final execution status together in _finalize().
+            prior = existing.get(email.position)
+            if prior is not None:
+                if (prior.asset_metadata or {}).get("edited"):
+                    continue
+                prior.sqlmodel_update(asset.model_dump(exclude={"id", "created_at"}))
+                asset = prior
+            self._session.add(asset)
 
     def render_email(
         self,
@@ -1324,6 +1332,8 @@ def _bridge_runtime_events(events: EventBus, emitter: ExecutionEventEmitter) -> 
                 "input_tokens": event.billable_input_tokens,
                 "output_tokens": event.output_tokens,
                 "cache_read_input_tokens": event.cache_read_input_tokens,
+                "cache_creation_input_tokens": event.cache_creation_input_tokens,
+                "web_search_calls": event.web_search_calls,
                 "cost_usd": round(event.cost_usd, 6),
                 "duration_ms": event.duration_ms,
                 "response_chars": event.response_chars,
@@ -1464,6 +1474,7 @@ def persist_stepped_result(
     result: CampaignRunResult,
     observer: "_PersistenceObserver",
     ai_provider: AIProvider,
+    *, emit_report: bool = False,
 ) -> CampaignExecution:
     """Close a stepped run exactly as `execute` closes an in-process one."""
     orchestrator = CampaignOrchestrator(session, ai_provider)
@@ -1471,6 +1482,8 @@ def persist_stepped_result(
     emitter.current_step = None
     orchestrator._persist_assets(campaign, execution, result, observer)
     orchestrator._finalize(execution, result)
+    if emit_report:
+        observer.on_report(result.report)
     emitter.emit(
         "execution_finished",
         f"Campaign run finished: {result.status}",

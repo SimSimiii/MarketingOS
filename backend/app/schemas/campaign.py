@@ -444,6 +444,7 @@ class CampaignCommercialSources(BaseModel):
 class CampaignResultRead(CampaignExecutionDetail):
     result: dict | None = None
     commercial_sources: CampaignCommercialSources = Field(default_factory=CampaignCommercialSources)
+    saved_finalization_available: bool = False
 
     @field_serializer("result")
     def hide_result_details(self, value: dict | None) -> dict | None:

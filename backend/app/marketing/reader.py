@@ -69,8 +69,12 @@ class BuyerReview(BaseModel):
     def _require_a_target(self) -> "BuyerReview":
         if not self.finding.strip() or (self.route != "keep" and not self.suggestion.strip()):
             raise ValueError("Report a finding and give a specific suggestion for a change.")
-        if (self.route == "copy") != (self.field is not None):
+        if self.route == "copy" and self.field is None:
             raise ValueError("Name exactly one editable field for a copy change.")
+        if self.route != "copy":
+            # A brief-level concern or reframe cannot authorize a field edit.
+            # Keep the advisory finding if the model supplied an extra field.
+            self.field = None
         return self
 
 

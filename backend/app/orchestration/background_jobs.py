@@ -123,6 +123,7 @@ def enqueue(function, arguments):
                 status.offer_focus = arguments.get("offer_focus", "")
                 status.sender_name = arguments.get("sender_name", "")
                 status.selected_audience = arguments.get("selected_audience", "")
+                status.explore_audiences = arguments.get("explore_audiences", False)
                 status.approved_offer = arguments.get("confirmed_offer") or ""
                 status.continuation_charged = arguments.get("resume_from") is not None
                 status.offer_page_url = arguments.get("offer_page_url")

@@ -132,6 +132,15 @@ def _save(session: Session, state: CampaignRunState) -> None:
     session.commit()
 
 
+def _saved_intelligence_trace(state: CampaignRunState):
+    from app.marketing.intelligence import CampaignIntelligenceTrace
+
+    if not state.intelligence:
+        return None
+    # The result stores the audit trace; the full intelligence is in context_snapshot.
+    return CampaignIntelligenceTrace.model_validate(state.intelligence.get("trace", state.intelligence))
+
+
 @contextmanager
 def _admitted(session: Session, campaign: Campaign, *, resume: bool):
     """Admit this step's model work, and count what it spends.
@@ -317,11 +326,12 @@ async def finish(session: Session, execution_id: UUID, ai_provider: AIProvider) 
     contract = pipeline.read_contract(request)
     result = CampaignRunResult(usage=pipeline.session_usage)
     result.brief = brief
-    if state.intelligence:
-        from app.marketing.intelligence import CampaignIntelligence
-        result.intelligence = CampaignIntelligence.model_validate(state.intelligence)
+    result.intelligence = _saved_intelligence_trace(state)
     result.outcomes = _OUTCOMES.validate_python(state.outcomes)
     result.abort_reason = state.abort_reason
+    context = load_context(state.context_snapshot) if state.context_snapshot else None
+    if context is not None:
+        result.artifacts = context.artifacts
 
     if state.abort_reason:
         # Failure recovery must not buy more model calls or recompile sources.
@@ -330,7 +340,7 @@ async def finish(session: Session, execution_id: UUID, ai_provider: AIProvider) 
         observer.on_report(result.report)
     else:
         with _admitted(session, campaign, resume=True):
-            context = load_context(state.context_snapshot) if state.context_snapshot else await pipeline.rebuild_context(request, result)
+            context = context or await pipeline.rebuild_context(request, result)
             result.artifacts = context.artifacts
             await pipeline.conclude(
                 request=request, contract=contract, brief=brief, context=context, result=result
@@ -361,6 +371,91 @@ def elapsed_budget(started: float, policy_seconds: int | None) -> float | None:
     if policy_seconds is None:
         return None
     return max(0.0, policy_seconds - (time.monotonic() - started))
+
+
+def _saved_email_outcome(state: CampaignRunState, metadata: dict) -> EmailOutcome:
+    outcomes = _OUTCOMES.validate_python(state.outcomes)
+    if (len(outcomes) != 1 or outcomes[0].interruption or not outcomes[0].best.gates.passed
+            or not (outcomes[0].best.gates.semantic_review or {}).get("approved")
+            or not metadata.get("checkpoint") or not metadata.get("sequence_review_pending")
+            or metadata.get("edited") or Email.model_validate(metadata) != outcomes[0].email):
+        raise SteppedRunError("The saved email still needs a source review. Open the draft to assess it.")
+    return outcomes[0]
+
+
+def _can_finish_state(execution: CampaignExecution, campaign: Campaign | None, state: CampaignRunState) -> bool:
+    from app.models.enums import ExecutionStatus
+
+    return bool(execution.status == ExecutionStatus.COMPLETED and campaign is not None and not state.cancel_requested
+                and not state.inflight_step and state.total_positions == 1 and state.next_position == 2
+                and state.context_snapshot and state.brief and state.request_snapshot
+                and state.request_snapshot.get("updated_at") == campaign.model_dump(mode="json")["updated_at"])
+
+
+def saved_finalization_available(session: Session, execution: CampaignExecution, campaign: Campaign | None, assets) -> bool:
+    if (len(assets) != 1 or getattr(assets[0], "asset_type", None) != "email"
+            or not (assets[0].asset_metadata or {}).get("sequence_review_pending")):
+        return False
+    try:
+        state = _state(session, execution.id)
+        if not _can_finish_state(execution, campaign, state):
+            return False
+        _saved_email_outcome(state, assets[0].asset_metadata or {})
+        # Also ensure the full persisted context can be reloaded before offering the action.
+        load_context(state.context_snapshot)
+        _saved_intelligence_trace(state)
+        return True
+    except (SteppedRunError, ValueError, KeyError, TypeError):
+        return False
+
+
+def finalize_saved_email(session: Session, execution_id: UUID, ai_provider: AIProvider) -> CampaignExecution:
+    """Complete a recovered single email from its existing factual review.
+
+    No generation, research or sequence review is needed for one email. The
+    execution lock serializes retries and the original asset keeps its identity.
+    """
+    from app.models.enums import AssetType
+    from app.models.generated_asset import GeneratedAsset
+    from app.orchestration.campaign_orchestrator import (
+        build_stepped_pipeline,
+        persist_stepped_result,
+        rehydrate_writer_rows,
+    )
+
+    execution = session.exec(select(CampaignExecution).where(
+        CampaignExecution.id == execution_id,
+    ).with_for_update().execution_options(populate_existing=True)).one()
+    state = _state(session, execution_id)
+    campaign = session.get(Campaign, execution.campaign_id)
+    if not _can_finish_state(execution, campaign, state):
+        raise SteppedRunError("No complete saved email is available to finish.")
+
+    assets = session.exec(select(GeneratedAsset).where(
+        GeneratedAsset.campaign_execution_id == execution_id, GeneratedAsset.asset_type == AssetType.EMAIL,
+    )).all()
+    if len(assets) != 1:
+        raise SteppedRunError("No single recovered email is available to finish.")
+    metadata = assets[0].asset_metadata or {}
+    if not metadata.get("sequence_review_pending") and (execution.result or {}).get("report"):
+        return execution  # the previous request already finalized this email
+    outcome = _saved_email_outcome(state, metadata)
+
+    pipeline, request, observer = build_stepped_pipeline(session, campaign, execution, ai_provider)
+    context = load_context(state.context_snapshot)
+    result = CampaignRunResult(
+        usage=pipeline.session_usage, brief=CampaignBrief.model_validate(state.brief),
+        artifacts=context.artifacts, outcomes=[outcome],
+        intelligence=_saved_intelligence_trace(state) or (context.intelligence.trace if context.intelligence else None),
+    )
+    result.report = pipeline._build_report(request, pipeline.read_contract(request), result)
+    result.status = "completed" if result.report.healthy else "degraded"
+    state.abort_reason = None
+    session.add(state)
+    rehydrate_writer_rows(session, execution, observer)
+    if outcome.email.position not in observer.writer_rows:
+        observer.writer_rows[outcome.email.position] = assets[0].agent_execution_id
+    return persist_stepped_result(session, campaign, execution, result, observer, ai_provider, emit_report=True)
 
 
 def dump_context(context):

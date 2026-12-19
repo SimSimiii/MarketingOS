@@ -517,6 +517,7 @@ export interface CampaignExecutionDetail extends CampaignExecution {
 
 export interface CampaignResult extends CampaignExecutionDetail {
   commercial_sources?: Schemas["CampaignCommercialSources"];
+  saved_finalization_available?: boolean;
   result: Record<string, unknown> | null;
 }
 

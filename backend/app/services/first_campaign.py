@@ -48,6 +48,7 @@ from app.runtime.model_session import RoleCall
 from app.schemas.campaign import CampaignCreateRequest
 from app.schemas.market import (
     FirstCampaignAudienceChoice,
+    FirstCampaignAudienceHypothesis,
     FirstCampaignAudienceReview,
     FirstCampaignDiscoveries,
     FirstCampaignOfferEvidence,
@@ -152,6 +153,7 @@ class _StageProgress(JobStatus):
 async def prepare_first_campaign(
     brand_id: UUID, provider: AIProvider, engine: Engine, status: JobStatus, objective: str,
     offer_page_url: str | None = None, sender_name: str = "", *, confirmed_offer: str | None = None,
+    explore_audiences: bool = False,
 ) -> None:
     deadline = monotonic() + _PREPARATION_SECONDS
     request = f"Write exactly one email. {objective}"
@@ -183,6 +185,8 @@ async def prepare_first_campaign(
             raise MarketError(child.error or child.message or label)
         if step:
             steps[step] = "ready"
+        if step == "buyers":
+            status.explore_audiences = False
         if status.review_offer_first and step in {"alternatives", "buyers"}:
             # Each parallel stage has committed its own result. Publish it
             # immediately without waiting for the other stage or calling AI.
@@ -334,13 +338,18 @@ async def prepare_first_campaign(
                 if "knowledge_changed" in previous_receipt.stale_reasons:
                     previous_selection = demand.named(previous_campaign.audience_segment)
             chosen_in_map = demand is not None and status.selected_audience and demand.named(status.selected_audience)
-            if demand is None or focus_changed or (not chosen_in_map and
+            if explore_audiences or demand is None or focus_changed or (not chosen_in_map and
                 (recompiled or map_outdated) and previous_selection is None
             ):
                 _require_search(provider, "audience_cartographer", overrides=models)
+                options = MapOptions(offer_focus=status.offer_focus) if status.offer_focus else None
+                if explore_audiences:
+                    options = (demand.options if demand else options or MapOptions()).model_copy(
+                        update={"mode": "explore", "offer_focus": status.offer_focus},
+                    )
                 stages.append(("buyers", "Comparing the strongest audience hypotheses", lambda job: _run_audience_map(
                     brand_id, provider, engine, job, overrides=models, compact=True,
-                    options=MapOptions(offer_focus=status.offer_focus) if status.offer_focus else None,
+                    options=options,
                 )))
             else:
                 steps["buyers"] = "reused"
@@ -401,9 +410,25 @@ async def prepare_first_campaign(
                 ][:3]
                 recommended = winner.name if winner is not None else None
                 choices = [assessed[winner.name], *alternatives] if winner else alternatives
+                hypothesis = None
+                if not choices:
+                    fallback = next((item for item in demand.ranked
+                                     if item.name not in upgrade_audiences and item.added_by == "cartographer"
+                                     and item.assessment.compatibility != "incompatible"), None)
+                    if fallback is not None:
+                        admission = demand.admission_for(fallback, allow_topic_research=True)
+                        limitations = admission.reasons if not admission.researchable else [
+                            discoveries.fit_reason or "The evidence does not yet support an email for this audience."
+                        ]
+                        hypothesis = FirstCampaignAudienceHypothesis(
+                            name=fallback.name, organization=(fallback.organization or fallback.who)[:400],
+                            workflow=fallback.workflow[:400], need=fallback.need[:400],
+                            limitations=limitations,
+                        )
                 status.audience = recommended or ""
                 status.audience_review = FirstCampaignAudienceReview(
                     fingerprint=uuid4().hex, recommended=recommended, choices=choices, reason=reason,
+                    hypothesis=hypothesis,
                 )
                 steps["audience_review"] = "needs_input"
                 if winner:

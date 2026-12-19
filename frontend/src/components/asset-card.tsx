@@ -145,7 +145,7 @@ export function AssetCard({
         <div className="flex flex-wrap items-center gap-2">
           <Button variant={copied === view ? "secondary" : "default"} size="sm" onClick={() => copy(view)}>
             {copied === view ? <Check className="text-emerald-300" aria-hidden="true" /> : <Copy aria-hidden="true" />}
-            {copied === view ? "Copied" : view === "html" ? "Copy HTML" : parts ? "Copy email" : "Copy"}
+            {copied === view ? "Copied" : view === "html" ? "Copy HTML" : parts ? asset.asset_metadata?.sequence_review_pending ? "Copy draft" : "Copy email" : "Copy"}
           </Button>
           {asset.asset_type === "email" && <ExportEmailButton asset={asset} executionId={trackingExecutionId} />}
           {adjustable && (

@@ -109,6 +109,7 @@ class RoleCall:
     cache_read_input_tokens: int = 0
     #: What this call cost, provider-reported where possible.
     cost_usd: float = 0.0
+    web_search_calls: int = 0
 
     @property
     def billable_input_tokens(self) -> int:
@@ -522,6 +523,7 @@ class ModelSession:
             cache_creation_input_tokens=response.usage.cache_creation_input_tokens,
             cache_read_input_tokens=response.usage.cache_read_input_tokens,
             cost_usd=cost_usd,
+            web_search_calls=response.usage.web_search_calls,
         )
         self.usage.record(call)
         if hold is not None:
@@ -540,6 +542,7 @@ class ModelSession:
                 cache_creation_input_tokens=call.cache_creation_input_tokens,
                 cache_read_input_tokens=call.cache_read_input_tokens,
                 cost_usd=call.cost_usd,
+                web_search_calls=call.web_search_calls,
             )
         )
         return response.content

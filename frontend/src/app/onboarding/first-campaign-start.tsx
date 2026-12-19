@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 
 import { AuthWordmark } from "@/components/auth-form";
+import { AcquisitionSteps } from "@/components/acquisition-steps";
 import { BetaAccessNotice } from "@/components/beta-access-notice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -103,8 +104,9 @@ export function FirstCampaignStart() {
       <section className="studio-hero rounded-3xl border px-5 py-7 sm:px-10 sm:py-10">
         <h1 className="font-display text-4xl leading-tight sm:text-5xl">Create your first campaign</h1>
         <p className="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground sm:text-base">
-          Start with your business website. You’ll review what we find about your offer before we recommend an audience and selling argument.
+          Enter your website to prepare one acquisition email. You’ll confirm the offer, choose a buyer and a reason to buy, then export the email for your sending tool.
         </p>
+        <div className="mt-5"><AcquisitionSteps current="Offer" /></div>
         <form onSubmit={submit} className="mt-7 space-y-4">
           <div className="space-y-2">
             <Label htmlFor="onboarding-site">Your website</Label>
@@ -124,7 +126,7 @@ export function FirstCampaignStart() {
           {error && <p role="alert" className="text-sm text-amber-200">{error}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={busy}>
-              {busy ? "Starting…" : brandId ? "Retry analysis" : "Analyze my business"}
+              {busy ? "Starting…" : brandId ? "Retry offer analysis" : "Analyze my offer"}
             </Button>
             {brandId && status === "idle" && (
               <Link href={`/brands/${brandId}/`} className="text-sm underline underline-offset-4">
@@ -138,7 +140,7 @@ export function FirstCampaignStart() {
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Preparation continues in the background. Review the recommendation before generating an email.
+              Next: MarketingOS reads your website and shows what it understands about your offer. You can correct it before audience research starts.
             </p>
           )}
         </form>

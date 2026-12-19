@@ -107,6 +107,9 @@ export function progressText(message: string | null | undefined, fallback = "Pre
 }
 
 export function problemText(message: string | null | undefined): string {
+  if (message && /(?:did not return valid .*JSON|No JSON object found|Output doesn't match|Name exactly one editable field|Field required.*validation|OutputValidationError)/i.test(message)) {
+    return "The analysis returned an incomplete result. Your completed work is saved. Resume the unfinished step to try again.";
+  }
   if (message && /\b(?:sonnet|opus|haiku|fable5|anthropic|openai|codex|claude|gemini|validationerror|pydantic|stderr|stack trace)\b/i.test(message)) {
     return "This step could not finish. Please retry; if it keeps failing, contact support.";
   }

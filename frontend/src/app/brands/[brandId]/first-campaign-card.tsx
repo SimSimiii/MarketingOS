@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Button, buttonVariants } from "@/components/ui/button";
+import { AcquisitionSteps } from "@/components/acquisition-steps";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -140,7 +141,7 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
     }
   }
 
-  async function continueAudience(selection: { selected_audience: string } | { custom_audience: ApiSchemas["UserAudienceRequest"] } | { revisit_offer: true }) {
+  async function continueAudience(selection: { selected_audience: string } | { custom_audience: ApiSchemas["UserAudienceRequest"] } | { revisit_offer: true } | { explore_audiences: true }) {
     if (!audienceReview || !job || starting) return;
     setStarting(true);
     try {
@@ -159,9 +160,12 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
   }
 
   return (
-    <Card>
+    <Card id="acquisition-journey" className="scroll-mt-24 border-violet-400/30">
       <CardHeader><CardTitle>{isFollowUp ? "Prepare another email" : productUrl ? "Prepare a product campaign" : "Prepare a first campaign"}</CardTitle></CardHeader>
       <CardContent className="space-y-4 text-sm">
+        {!preparedCampaign && (job?.review_offer_first || !hasCampaigns) && (
+          <AcquisitionSteps current={audienceReview || (!offerReview && job?.preparation_steps?.offer_review && job.preparation_steps.offer_review !== "needs_input") ? "Audience" : "Offer"} />
+        )}
         {offerReview && (
           <>
           {job?.selected_audience && <p className="text-muted-foreground">Saved audience choice: {job.selected_audience}. Confirm the updated offer to continue.</p>}
@@ -199,8 +203,13 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
           </div>
         )}
         {canResume && job && !editBrief && (
-          <form onSubmit={resumePreparation} className="space-y-3">
-            <p className="text-muted-foreground">Resume the saved preparation with the same brief and audience selection. Add a supporting page if the offer needs more evidence.</p>
+          <form onSubmit={resumePreparation} className="space-y-3 rounded-xl border border-violet-400/30 bg-violet-400/5 p-4">
+            <p className="font-semibold">Continue your saved work</p>
+            <p className="text-muted-foreground">Resume the unfinished step with your existing brief, offer and audience. You only need to add a page if important product evidence is missing.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={starting}>{starting ? "Resuming…" : "Resume preparation"}</Button>
+              <Button type="button" variant="outline" disabled={starting} onClick={() => setEditBrief(true)}>Change brief</Button>
+            </div>
             {!productUrl && (
               <div className="space-y-2">
                 <Label htmlFor="resume-offer-page">Supporting page (optional)</Label>
@@ -210,10 +219,6 @@ export function FirstCampaignCard({ brandId, initialJob, productUrl, hasCampaign
                   placeholder="https://your-site.com/products/your-offer" />
               </div>
             )}
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={starting}>{starting ? "Resuming…" : "Resume preparation"}</Button>
-              <Button type="button" variant="outline" disabled={starting} onClick={() => setEditBrief(true)}>Change brief</Button>
-            </div>
           </form>
         )}
         {!running && !offerReview && !audienceReview && (!job?.campaign_id || another) && (!canResume || editBrief) && (

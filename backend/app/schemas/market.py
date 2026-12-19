@@ -315,11 +315,20 @@ class FirstCampaignAudienceChoice(BaseModel):
     added_by: Literal["cartographer", "user"] = "cartographer"
 
 
+class FirstCampaignAudienceHypothesis(BaseModel):
+    name: str
+    organization: str = ""
+    workflow: str = ""
+    need: str = ""
+    limitations: list[str] = Field(default_factory=list)
+
+
 class FirstCampaignAudienceReview(BaseModel):
     fingerprint: str
     recommended: str | None = None
     reason: str = ""
     choices: list[FirstCampaignAudienceChoice] = Field(default_factory=list)
+    hypothesis: FirstCampaignAudienceHypothesis | None = None
 
 
 class FirstCampaignDiscoveries(BaseModel):
@@ -395,6 +404,7 @@ class FirstCampaignRequest(BaseModel):
     selected_audience: str = Field(default="", max_length=1000)
     custom_audience: "UserAudienceRequest | None" = None
     revisit_offer: bool = False
+    explore_audiences: bool = False
     resume_preparation: bool = False
 
     @field_validator("objective", "offer_focus", "selected_audience", mode="before")
@@ -407,9 +417,10 @@ class FirstCampaignRequest(BaseModel):
         if self.resume_preparation and (self.confirmed_offer or self.confirmed_audience_review):
             raise ValueError("Resume the saved preparation or confirm a review.")
         if self.confirmed_audience_review:
-            if sum((bool(self.selected_audience), self.custom_audience is not None, self.revisit_offer)) != 1 or self.confirmed_offer:
-                raise ValueError("Choose exactly one audience or return to the offer review.")
-        elif self.selected_audience or self.custom_audience or self.revisit_offer:
+            if sum((bool(self.selected_audience), self.custom_audience is not None,
+                    self.revisit_offer, self.explore_audiences)) != 1 or self.confirmed_offer:
+                raise ValueError("Choose one audience, explore other audiences, or return to the offer review.")
+        elif self.selected_audience or self.custom_audience or self.revisit_offer or self.explore_audiences:
             raise ValueError("Open the audience recommendation before selecting an audience.")
         return self
 

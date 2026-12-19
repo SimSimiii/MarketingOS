@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { activityMessage, executionReview, firstCampaignProgress, jobProgress, problemText, progressText } from '../src/lib/product-progress.ts';
 
+test('a malformed model answer explains the saved work and next step', () => {
+  const message = problemText("Role 'rival_profiler' did not return valid _ExtractedProfile JSON after 2 attempts: No JSON object found");
+  assert.match(message, /Completed work is saved|completed work is saved/);
+  assert.match(message, /Resume the unfinished step/);
+  assert.doesNotMatch(message, /JSON|rival_profiler/);
+});
+
 test('preparation shows parallel stages and keeps completed work after an interruption', () => {
   const preparation_steps = { sources: 'ready', product: 'reused', alternatives: 'running', buyers: 'running' };
   const states = (state) => firstCampaignProgress({ state, preparation_steps }).map(step => step.state);

@@ -103,6 +103,8 @@ class AIUsage(BaseModel):
     #: Input served from the cache - an order of magnitude cheaper, and where
     #: repeated calls in one run land.
     cache_read_input_tokens: int = 0
+    #: Billable hosted web searches reported separately from token usage.
+    web_search_calls: int = 0
     #: What the provider itself says this call cost, when it says anything.
     #: Preferred over our own arithmetic: the CLI knows its own price list,
     #: including discounts no table here can track.

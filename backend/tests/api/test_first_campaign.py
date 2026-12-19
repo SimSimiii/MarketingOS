@@ -280,6 +280,13 @@ def test_audience_review_api_creates_manual_buyer_without_reopening_offer(client
     assert client.post(url, json={**body, "confirmed_audience_review": "c" * 32}).status_code == 409
     assert client.post(url, json={"objective": status.objective}).json()["audience_review"]["fingerprint"] == token
     assert not launches
+    explore = client.post(url, json={"objective": status.objective,
+                                    "confirmed_audience_review": token, "explore_audiences": True})
+    assert explore.status_code == 202, explore.text
+    assert launches[-1]["explore_audiences"] is True
+    assert launches[-1]["confirmed_offer"] == approved
+    assert launches[-1]["resume_from"] == token
+    launches.clear()
     response = client.post(url, json=body)
     assert response.status_code == 202, response.text
     assert launches[0]["selected_audience"] == "Rental property managers"

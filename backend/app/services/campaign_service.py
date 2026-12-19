@@ -698,8 +698,18 @@ class CampaignService:
         from app.orchestration import workflow_dispatch
 
         settings = get_settings()
+        if workflow_dispatch.enabled():
+            from app.orchestration.stepped_runner import SteppedRunError, finalize_saved_email
+
+            previous = self._executions.list_by_campaign(execution.campaign_id)
+            if not previous or previous[0].id != execution.id:
+                raise ExecutionNotResumableError("Open the latest run to finish this campaign.")
+            try:
+                return finalize_saved_email(self._session, execution.id, self._ai_provider)
+            except SteppedRunError as exc:
+                raise ExecutionNotResumableError(str(exc)) from exc
         checkpoint = (execution.result or {}).get("_quota_checkpoint")
-        if (not execution.resume_message or not checkpoint or workflow_dispatch.enabled()
+        if (not execution.resume_message or not checkpoint
                 or settings.ai_billing != "subscription" or settings.credit_billing_enabled):
             raise ExecutionNotResumableError("This run has no resumable generation checkpoint.")
         campaign = self.get_campaign(execution.campaign_id)

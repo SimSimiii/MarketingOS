@@ -142,6 +142,9 @@ function TesterRow({ row }: { row: BetaTesterProgress }) {
     </td>
     <td className="min-w-32 space-y-1 px-3 py-4">
       {row.downloads + row.copies ? <><p className="tabular-nums">{row.downloads} {row.downloads === 1 ? "download" : "downloads"}</p><p className="tabular-nums">{row.copies} {row.copies === 1 ? "copy" : "copies"}</p><p className="text-xs text-muted">First {formatDateTime(row.first_export_at)}</p></> : <p className="text-xs text-muted">None recorded</p>}
+      {row.draft_exports > 0 && <p className="text-xs text-warn">{row.draft_exports} draft exports</p>}
+      {row.unknown_exports > 0 && <p className="text-xs text-muted">{row.unknown_exports} exports with unknown review status</p>}
+      {row.first_ready_export_at && <p className="text-xs text-muted">First reviewed export {formatDateTime(row.first_ready_export_at)}</p>}
     </td>
     <td className="min-w-44 space-y-1 px-3 py-4">
       {row.feedback ? <><Badge tone="ok">Received</Badge><p className="font-medium">{usabilityLabels[row.feedback.usability]}</p><p className="text-xs text-muted">Paid interest: {interestLabels[row.feedback.paid_interest]}</p>
@@ -162,8 +165,8 @@ function TesterRow({ row }: { row: BetaTesterProgress }) {
       <p className="font-medium">{row.jobs_used} / {row.job_limit} jobs</p>
       {row.job_limit > 0 && <div className="h-1 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-violet" style={{width: `${Math.min(100, row.jobs_used / row.job_limit * 100)}%`}} /></div>}
       <p className="text-xs text-muted">{row.recorded_tokens > 0 ? compact(row.recorded_tokens) : "—"} recorded tokens</p>
-      <p className="text-xs text-muted">{modelCost(row.estimated_model_cost_usd)} est. model cost</p>
-      {row.missing_cost_receipts > 0 && <p className="text-xs text-warn">Partial cost coverage</p>}
+      <p className="text-xs text-muted">{modelCost(row.estimated_model_cost_usd)} estimated API cost incl. recorded web searches</p>
+      {row.missing_cost_receipts > 0 && <p className="text-xs text-warn">Partial cost coverage · requests without receipts</p>}
     </td>
   </tr>;
 }

@@ -6,6 +6,7 @@ import { useEffect, useMemo } from "react";
 import { AcquisitionArgumentPicker } from "@/components/acquisition-argument-picker";
 import { RunForecast } from "@/components/run-forecast";
 import { ResumeGenerationButton } from "@/components/run-launcher";
+import { AcquisitionSteps } from "@/components/acquisition-steps";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api-client";
 import { PageData, refreshPage, usePageData } from "@/lib/page-data";
@@ -71,14 +72,17 @@ export function FirstCampaignArgumentStep({ campaignId, brandId, expectedAudienc
         if (existing) {
           return (
             <section className="space-y-3">
+              <AcquisitionSteps current="Email & export" complete={Boolean(latest && !needsReview && !live && !paused)} />
               <p className="font-medium">{live ? "Your email is being written" : paused ? paused.quota_resume_message ? "Generation paused by quota" : "Generation paused" : interrupted ? "Generation was interrupted" : needsReview ? "Your draft needs review" : "Your email has been generated"}</p>
               {live && <LiveFirstCampaignProgress key={live.id} executionId={live.id} />}
               {paused && <p className="text-muted-foreground">{paused.resume_message || paused.quota_resume_message}</p>}
               {interrupted && <p className="text-muted-foreground">Your campaign brief and evidence are saved. Open the run to review the interruption and continue.</p>}
+              {needsReview && <p className="text-muted-foreground">Next: open the saved draft to finish its checks or download it as a draft.</p>}
+              {!live && !paused && !interrupted && !needsReview && <p className="text-muted-foreground">Next: open your email, review it and export the text or HTML for your email tool.</p>}
               <div className="flex flex-wrap items-center gap-3">
                 {paused && <ResumeGenerationButton campaignId={campaignId} executionId={paused.id} />}
                 <Link href={`${campaignUrl}/executions/${existing.id}`} className={buttonVariants({ variant: paused ? "outline" : "default" })}>
-                  {live ? "View progress" : paused || interrupted ? "Open saved work" : needsReview ? "Open result" : "Open my email"}
+                  {live ? "View writing progress" : paused || interrupted ? "Open saved work" : needsReview ? "Review saved email" : "Open & export my email"}
                 </Link>
                 {settingsLink}
               </div>
@@ -94,6 +98,7 @@ export function FirstCampaignArgumentStep({ campaignId, brandId, expectedAudienc
         if (!supported || !advice) {
           return (
             <section className="space-y-3">
+              <AcquisitionSteps current="Argument" />
               <h3 className="text-lg font-semibold">Review the buying argument</h3>
               <p role="status" className="break-words text-muted-foreground">
                 {!sameAudience ? "The campaign audience or business has changed. Check the campaign details."
@@ -125,9 +130,10 @@ export function FirstCampaignArgumentStep({ campaignId, brandId, expectedAudienc
 
         return (
           <section aria-labelledby="first-campaign-argument-title" className="space-y-4">
+            <AcquisitionSteps current="Argument" />
             <div>
               <h3 id="first-campaign-argument-title" className="text-lg font-semibold">Why should they buy?</h3>
-              <p className="mt-1 text-muted-foreground">Review the recommended argument and its evidence for the audience you chose.</p>
+              <p className="mt-1 text-muted-foreground">Your audience is saved. Choose the supported reason to buy, review its evidence, then click Write my email to generate and check one email.</p>
             </div>
             <AcquisitionArgumentPicker campaign={campaign} advice={advice}
               beforeAction={<RunForecast campaignId={campaignId} />} />

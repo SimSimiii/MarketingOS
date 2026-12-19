@@ -12,8 +12,10 @@ from app.models.beta_invitation import BetaInvitation
 from app.models.brand import Brand
 from app.models.campaign import Campaign
 from app.models.campaign_execution import CampaignExecution
+from app.models.campaign_run_state import CampaignRunState
 from app.models.email_revision import EmailRevision
 from app.models.enums import AssetType, ExecutionStatus, UserStatus
+from app.models.execution_log import ExecutionLog
 from app.models.generated_asset import GeneratedAsset
 from app.models.user import User
 from app.schemas.beta_feedback import BetaFeedbackRead
@@ -75,7 +77,8 @@ def _preparation(jobs: list[BackgroundJob], has_brand: bool, has_campaign: bool)
     return "needs_evidence", []
 
 
-def _usage(runs: list[CampaignExecution], jobs: list[BackgroundJob], revision_tokens: int) -> tuple[int, float | None, int]:
+def _usage(runs: list[CampaignExecution], jobs: list[BackgroundJob], revision_tokens: int,
+           unreceipted_runs: set[UUID]) -> tuple[int, float | None, int]:
     """Use recorded receipts. An unpriced call remains visible in token counts."""
     tokens = revision_tokens
     cost = 0.0
@@ -87,7 +90,7 @@ def _usage(runs: list[CampaignExecution], jobs: list[BackgroundJob], revision_to
         if run.estimated_cost_usd > 0:
             priced = True
             cost += run.estimated_cost_usd
-        elif used:
+        if (used and not run.estimated_cost_usd) or run.id in unreceipted_runs:
             missing += 1
     for job in jobs:
         receipt = job.status or {}
@@ -99,9 +102,8 @@ def _usage(runs: list[CampaignExecution], jobs: list[BackgroundJob], revision_to
         if isinstance(estimate, (int, float)) and isfinite(estimate) and estimate > 0:
             priced = True
             cost += estimate
-            if used > checkpoint_tokens:
-                missing += 1
-        elif used:
+        if ((used and not (isinstance(estimate, (int, float)) and isfinite(estimate) and estimate > 0))
+                or used > checkpoint_tokens or job.model_calls > (receipt.get("calls") or 0)):
             missing += 1
     return tokens, round(cost, 6) if priced else None, missing
 
@@ -130,6 +132,13 @@ def tracking(session: Session) -> BetaTrackingRead:
                                    .join(Campaign, CampaignExecution.campaign_id == Campaign.id)
                                    .where(col(Campaign.owner_id).in_(ids))):
         runs_by_owner[owner].append(run)
+    run_ids = [run.id for runs in runs_by_owner.values() for run in runs]
+    finished_calls = dict(session.exec(select(ExecutionLog.campaign_execution_id, func.count())
+        .where(col(ExecutionLog.campaign_execution_id).in_(run_ids), ExecutionLog.event_type == "model_call_finished")
+        .group_by(col(ExecutionLog.campaign_execution_id))).all())
+    unreceipted_runs = {execution_id for execution_id, calls in session.exec(
+        select(CampaignRunState.execution_id, CampaignRunState.model_calls)
+        .where(col(CampaignRunState.execution_id).in_(run_ids))) if calls > finished_calls.get(execution_id, 0)}
     # No email body, title, source or recommendation is returned to the console.
     asset_dates = {}
     for execution_id, created, pending in session.exec(
@@ -147,9 +156,10 @@ def tracking(session: Session) -> BetaTrackingRead:
                             .order_by(col(BackgroundJob.created_at), col(BackgroundJob.id))):
         jobs_by_owner[job.owner_id].append(job)
     exports_by_owner = defaultdict(list)
-    for owner, method, created in session.exec(select(BetaExport.user_id, BetaExport.method, BetaExport.created_at)
+    for owner, method, created, pending in session.exec(select(BetaExport.user_id, BetaExport.method, BetaExport.created_at,
+                                                               BetaExport.review_pending)
                                                .where(col(BetaExport.user_id).in_(ids)).order_by(col(BetaExport.created_at))):
-        exports_by_owner[owner].append((method, _utc(created)))
+        exports_by_owner[owner].append((method, _utc(created), pending))
     revision_usage = {owner: (int(tokens or 0), last) for owner, tokens, last in session.exec(
         select(Campaign.owner_id, func.sum(EmailRevision.input_tokens + EmailRevision.output_tokens),
                func.max(func.coalesce(EmailRevision.completed_at, EmailRevision.created_at)))
@@ -187,10 +197,13 @@ def tracking(session: Session) -> BetaTrackingRead:
                 second_runs = [run for run in email_runs if run.campaign_id == second_id]
                 second_state = second_delivered.delivery_status if second_delivered else _run_state(second_runs[-1]) if second_runs else "brief_created"
         exports = exports_by_owner[user.id]
-        downloads = sum(method.startswith("download_") for method, _ in exports)
-        copies = sum(method.startswith("copy_") for method, _ in exports)
+        downloads = sum(method.startswith("download_") for method, _, _ in exports)
+        copies = sum(method.startswith("copy_") for method, _, _ in exports)
+        draft_exports = sum(pending is True for _, _, pending in exports)
+        unknown_exports = sum(pending is None for _, _, pending in exports)
+        first_ready_export = next((created for _, created, pending in exports if pending is False), None)
         rev_tokens, rev_last = revision_usage.get(user.id, (0, None))
-        tokens, cost, missing = _usage(runs, jobs, rev_tokens)
+        tokens, cost, missing = _usage(runs, jobs, rev_tokens, unreceipted_runs)
         activity = [invitation.created_at, accepted, user.last_login_at, brand_created,
                     feedback.submitted_at if feedback else None, exports[-1][1] if exports else None, rev_last,
                     *[job.completed_at or job.created_at for job in jobs], *[created for _, created in user_campaigns],
@@ -204,7 +217,9 @@ def tracking(session: Session) -> BetaTrackingRead:
             last_activity_at=last, brand_created_at=brand_created, preparation_started_at=prep_start,
             preparation_finished_at=prep_finish, preparation_state=prep_state, preparation_active_steps=steps,
             first_email_at=first_at, first_email_state=first_state or "review_required", downloads=downloads, copies=copies,
-            first_export_at=exports[0][1] if exports else None, feedback=BetaFeedbackRead.model_validate(feedback) if feedback else None,
+            first_export_at=exports[0][1] if exports else None, draft_exports=draft_exports,
+            unknown_exports=unknown_exports, first_ready_export_at=first_ready_export,
+            feedback=BetaFeedbackRead.model_validate(feedback) if feedback else None,
             second_campaign_at=second_at, second_campaign_state=second_state or "review_required",
             activation_seconds=_elapsed(invitation.created_at, accepted), first_email_seconds=_elapsed(accepted, first_at),
             preparation_to_email_seconds=_elapsed(prep_start, first_at), generation_seconds=_elapsed(first.started_at, first.completed_at) if first else None,

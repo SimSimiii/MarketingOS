@@ -41,6 +41,7 @@ export function ExecutionResultView() {
       initialResult={result.result}
       initialCommercialSources={result.commercial_sources}
       initialDeliveryStatus={result.delivery_status ?? null}
+      initialSavedFinalizationAvailable={result.saved_finalization_available ?? false}
       initialErrorMessage={result.error_message}
       initialQuotaMessage={result.quota_resume_message ?? null}
       initialQuotaRole={result.quota_resume_role ?? null}

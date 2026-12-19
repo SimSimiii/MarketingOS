@@ -144,10 +144,15 @@ class OpenAIAPIProvider(AIProvider):
             raise _as_call_error(exc) from exc
 
         text = getattr(response, "output_text", "") or ""
+        usage = _usage(getattr(response, "usage", None))
+        usage.web_search_calls = sum(
+            getattr(item, "type", None) == "web_search_call" and getattr(item, "status", None) == "completed"
+            for item in (getattr(response, "output", None) or [])
+        )
         return AIResponse(
             content=text,
             model=getattr(response, "model", payload["model"]),
-            usage=_usage(getattr(response, "usage", None)),
+            usage=usage,
         )
 
     async def stream(self, request: AIRequest) -> AsyncIterator[str]:

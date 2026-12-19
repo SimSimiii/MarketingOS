@@ -162,6 +162,9 @@ export interface BetaTesterProgress {
   downloads: number;
   copies: number;
   first_export_at: string | null;
+  draft_exports: number;
+  unknown_exports: number;
+  first_ready_export_at: string | null;
   feedback: UserDetail["beta_feedback"];
   second_campaign_at: string | null;
   second_campaign_state: string;

@@ -7,6 +7,7 @@ import { CheckCircle2, Mail, RefreshCw, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
+import { AcquisitionSteps } from "@/components/acquisition-steps";
 import { AnswerQuestionsCard } from "@/components/answer-questions-card";
 import { AssetCard } from "@/components/asset-card";
 import { CommercialRationale } from "@/components/commercial-rationale";
@@ -140,6 +141,7 @@ export function ExecutionLiveView({
   initialResult,
   initialCommercialSources,
   initialDeliveryStatus,
+  initialSavedFinalizationAvailable,
   initialErrorMessage,
   initialQuotaMessage,
   initialQuotaRole,
@@ -160,6 +162,7 @@ export function ExecutionLiveView({
   initialResult: Record<string, unknown> | null;
   initialCommercialSources?: CampaignResult["commercial_sources"];
   initialDeliveryStatus: CampaignExecution["delivery_status"];
+  initialSavedFinalizationAvailable: boolean;
   initialErrorMessage: string | null;
   initialQuotaMessage: string | null;
   initialQuotaRole: string | null;
@@ -179,6 +182,7 @@ export function ExecutionLiveView({
   >(null);
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage);
   const [cancelling, setCancelling] = useState(false);
+  const [finalizing, setFinalizing] = useState(false);
   const confirmStop = useConfirm();
   const restart = useRunLauncher(campaignId, "restart", initialArgumentId);
   const [now, setNow] = useState(() => Date.now());
@@ -247,6 +251,23 @@ export function ExecutionLiveView({
     }
   }
 
+  async function handleFinalization() {
+    setFinalizing(true);
+    try {
+      await api.resumeExecution(executionId);
+      const result = await api.getExecutionResult(executionId);
+      setFinalSnapshot(result);
+      setAssets(result.assets);
+      setErrorMessage(result.error_message);
+      refreshPage();
+      toast.success("Saved email finalization complete");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not finish the saved email.");
+    } finally {
+      setFinalizing(false);
+    }
+  }
+
   const elapsedMs = startedAt
     ? (isLive ? now : new Date(currentFinal?.completed_at ?? completedAt ?? startedAt).getTime()) - new Date(startedAt).getTime()
     : 0;
@@ -262,6 +283,11 @@ export function ExecutionLiveView({
   const acquisitionBrief = acquisitionEmail?.asset_metadata?.selected_brief as { own_offer_acquisition?: boolean; affiliate_purchase?: boolean; next_step_url?: unknown } | undefined;
   const singleAcquisition = !isLive && assets.length === 1 && !!acquisitionEmail
     && (campaign?.intent?.objective === "acquisition" || Boolean(acquisitionBrief?.own_offer_acquisition || acquisitionBrief?.affiliate_purchase));
+  const canFinalize = (currentFinal?.saved_finalization_available ?? initialSavedFinalizationAvailable)
+    && singleAcquisition && acquisitionEmail?.asset_metadata?.checkpoint === true
+    && acquisitionEmail.asset_metadata?.sequence_review_pending === true && !hasEdits;
+  const readyToExport = singleAcquisition && (runDeliveryStatus === "ready" || runDeliveryStatus === "ready_with_suggestions")
+    && acquisitionEmail?.asset_metadata?.sequence_review_pending !== true;
   const coldScore = report && report.reads_expected !== false && !hasEdits ? averagePull(report) : null;
   const deliveredDestination = typeof acquisitionBrief?.next_step_url === "string"
     && /^https?:\/\//i.test(acquisitionBrief.next_step_url) ? acquisitionBrief.next_step_url : null;
@@ -279,13 +305,15 @@ export function ExecutionLiveView({
             {isLive
               ? "Reviewed drafts appear here. Check their feedback before using them."
               : waitingForExport ? "The email will appear here after generation resumes and its checks finish."
+              : readyToExport ? "Next: review your email, then use Export or Copy email to put it in your sending tool."
+              : singleAcquisition ? "Your draft is saved. Check the review status before exporting it for use."
               : "Review the drafts, facts and links before copying them into your email tool."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <CopyAllButton assets={assets} executionId={executionId} />
           {(!acquisitionEmail || assets.length > 1) && <ExportAllButton assets={assets} executionId={executionId} />}
-          {!isLive && acquisitionEmail && campaign?.brand_id && !campaign.channel
+          {readyToExport && acquisitionEmail && campaign?.brand_id && !campaign.channel
             && campaign.intent?.objective === "acquisition" && (
               <NewCampaignDialog acquisitionOnly
                 trigger={<Button variant="outline" type="button">Prepare next acquisition email</Button>}
@@ -339,7 +367,7 @@ export function ExecutionLiveView({
               asset={asset}
               recipientPreview={singleAcquisition || (!isLive && campaign?.intent?.objective === "acquisition" && !campaign.channel)}
               // Only once the run is over: the sequence pass could overwrite an earlier edit.
-              executionId={isLive ? undefined : executionId}
+              executionId={isLive || canFinalize ? undefined : executionId}
               trackingExecutionId={executionId}
               onAssetChange={replaceAsset}
               deliveryStatus={deliveryStatus}
@@ -471,7 +499,15 @@ export function ExecutionLiveView({
           : "You can export the approved email now. Resume generation to finish checking the improvement."}</p>
       </Notice>}
 
-      {needsReview && !resumeMessage && <Notice tone="warning" title="Correction required">
+      {(singleAcquisition || campaign?.intent?.objective === "acquisition") &&
+        <AcquisitionSteps current="Email & export" complete={readyToExport} />}
+
+      {canFinalize && <Notice tone="warning" title="Your email is saved · finish its review record">
+        <p>Finalization was interrupted after writing. Finish the saved email to restore its review record and export options. This uses the existing draft and does not start another generation.</p>
+        <div className="mt-3"><Button disabled={finalizing} onClick={handleFinalization}>{finalizing ? "Finishing…" : "Finish saved email"}</Button></div>
+      </Notice>}
+
+      {needsReview && !resumeMessage && !canFinalize && <Notice tone="warning" title="Correction required">
         <ul className="list-inside list-disc">{review.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
         {corrections.length > 0 && (
           <ul className="mt-2 list-inside list-disc">
@@ -504,7 +540,7 @@ export function ExecutionLiveView({
           brandId={brandId}
         />
       ) : (
-        errorMessage && !resumeMessage && (
+        errorMessage && !resumeMessage && !canFinalize && (
           <Notice tone="danger" title="This run stopped">
             {problemText(errorMessage)}
           </Notice>

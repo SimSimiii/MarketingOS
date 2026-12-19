@@ -40,7 +40,7 @@ export function FirstCampaignAudienceReview({ review, summary, busy, onSelect }:
   review: Review;
   summary?: string;
   busy: boolean;
-  onSelect: (selection: { selected_audience: string } | { custom_audience: CustomAudience } | { revisit_offer: true }) => Promise<void>;
+  onSelect: (selection: { selected_audience: string } | { custom_audience: CustomAudience } | { revisit_offer: true } | { explore_audiences: true }) => Promise<void>;
 }) {
   const [selected, setSelected] = useState(review.recommended ?? "");
   const [custom, setCustom] = useState(false);
@@ -51,8 +51,20 @@ export function FirstCampaignAudienceReview({ review, summary, busy, onSelect }:
   const [signal, setSignal] = useState("");
   const [venue, setVenue] = useState("");
   const choices = review.choices ?? [];
+  const hypothesis = review.hypothesis;
   const active = choices.find((choice) => choice.name === selected);
   const valid = Boolean(organization.trim() && workflow.trim() && need.trim());
+
+  function refineHypothesis() {
+    if (!hypothesis) return;
+    setOrganization(hypothesis.organization ?? "");
+    setWorkflow(hypothesis.workflow ?? "");
+    setNeed(hypothesis.need ?? "");
+    setName(`${hypothesis.name.slice(0, 110)} (refined)`);
+    setSignal("");
+    setVenue("");
+    setCustom(true);
+  }
 
   function submitCustom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -73,7 +85,7 @@ export function FirstCampaignAudienceReview({ review, summary, busy, onSelect }:
         <h3 id="audience-review-title" className="text-lg font-semibold">Who should your email reach?</h3>
         <p className="mt-1 text-muted-foreground">
           {review.recommended
-            ? "Choose our recommendation or another audience. We’ll use that buyer for your email."
+            ? "We’ve compared potential buyers. Select our recommendation or a supported alternative to see the buying argument for that audience."
             : summary || "Choose an audience to research or describe a buyer you want to reach."}
         </p>
       </div>
@@ -97,12 +109,27 @@ export function FirstCampaignAudienceReview({ review, summary, busy, onSelect }:
           ))}
         </fieldset>
       )}
+      {!custom && !choices.length && hypothesis && (
+        <section className="space-y-3 rounded-xl border border-amber-400/25 bg-amber-400/5 p-4">
+          <p className="text-xs font-medium text-amber-200">Audience hypothesis · needs more evidence</p>
+          <p className="font-semibold">{hypothesis.name}</p>
+          {hypothesis.workflow && <p className="break-words text-muted-foreground">{hypothesis.workflow}</p>}
+          {hypothesis.need && <p className="break-words">What they may need: {hypothesis.need}</p>}
+          {!!hypothesis.limitations?.length && <ul className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">
+            {hypothesis.limitations.map((reason) => <li key={reason}>{reason}</li>)}
+          </ul>}
+          <p className="text-sm text-muted-foreground">Refine this suggestion with what you know, or ask MarketingOS to look for other buyers using the saved offer.</p>
+          <Button type="button" variant="outline" disabled={busy} onClick={refineHypothesis}>Refine this suggestion</Button>
+        </section>
+      )}
       {!custom ? (
         <div className="flex flex-wrap gap-2">
           {active && <Button disabled={busy} onClick={() => void onSelect({ selected_audience: active.name })}>
-            {busy ? "Starting…" : active.readiness === "needs_research" ? "Research this audience" : "Continue with this audience"}
+            {busy ? "Starting…" : active.readiness === "needs_research" ? "Research this audience" : "Confirm audience & choose argument"}
           </Button>}
-          <Button variant={active ? "outline" : "default"} disabled={busy} onClick={() => setCustom(true)}>
+          {!review.recommended && <Button type="button" variant={active ? "outline" : "default"} disabled={busy}
+            onClick={() => void onSelect({ explore_audiences: true })}>{busy ? "Searching…" : "Explore other audiences"}</Button>}
+          <Button variant="outline" disabled={busy} onClick={() => setCustom(true)}>
             Add my own audience
           </Button>
           <Button variant="ghost" disabled={busy} onClick={() => void onSelect({ revisit_offer: true })}>
@@ -113,7 +140,7 @@ export function FirstCampaignAudienceReview({ review, summary, busy, onSelect }:
         <form onSubmit={submitCustom} className="space-y-4 rounded-xl border p-4">
           <div>
             <p className="font-semibold">Describe the buyer you have in mind</p>
-            <p className="mt-1 text-muted-foreground">Three short answers are enough to guide research. We’ll check what we can establish about this audience before drafting.</p>
+            <p className="mt-1 text-muted-foreground">Three short answers are enough to guide research. Review or change the suggested answers, then we’ll check this audience before preparing the argument.</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="custom-audience-organization">Who do you want to reach?</Label>

@@ -91,21 +91,29 @@ def get_execution_status(
 
 @router.get("/{execution_id}/result", response_model=CampaignResultRead)
 def get_execution_result(execution_id: UUID, service: CampaignServiceDep, session: SessionDep) -> CampaignResultRead:
+    from app.orchestration import stepped_runner, workflow_dispatch
+
     execution = service.get_execution(execution_id)
     if execution is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Execution not found")
     assets = _assets(service, execution_id)
+    campaign = service.get_campaign(execution.campaign_id)
+    can_finish = workflow_dispatch.enabled() and stepped_runner.saved_finalization_available(session, execution, campaign, assets)
+    if can_finish:
+        previous = service.list_executions(execution.campaign_id)
+        can_finish = bool(previous and previous[0].id == execution.id)
     return CampaignResultRead(
         **CampaignResultRead.model_validate(execution).model_dump(
-            exclude={"agent_executions", "assets", "result", "commercial_sources"}
+            exclude={"agent_executions", "assets", "result", "commercial_sources", "saved_finalization_available"}
         ),
         agent_executions=[
             AgentExecutionRead.model_validate(a) for a in service.get_agent_executions(execution_id)
         ],
         assets=assets,
         result=public_output(execution.result),
+        saved_finalization_available=can_finish,
         commercial_sources=campaign_delivery.commercial_sources(
-            session, service.get_campaign(execution.campaign_id), execution, assets,
+            session, campaign, execution, assets,
         ),
     )
 

@@ -32,10 +32,10 @@ export function ExportEmailButton({ asset, executionId }: { asset: GeneratedAsse
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button type="button" variant="outline" size="sm" />}>
-        <Download aria-hidden="true" /> Export <ChevronDown aria-hidden="true" className="size-3" />
+        <Download aria-hidden="true" /> {pending ? "Export draft" : "Export"} <ChevronDown aria-hidden="true" className="size-3" />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
-        <DropdownMenuItem onClick={() => { if (downloadFile(text, `${name}.txt`, "text/plain;charset=utf-8")) recordBetaExport(executionId, asset.id, "download_text"); }}>Text (.txt)</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => { if (downloadFile(text, `${name}${pending ? "-draft" : ""}.txt`, "text/plain;charset=utf-8")) recordBetaExport(executionId, asset.id, "download_text"); }}>{pending ? "Draft text (.txt)" : "Text (.txt)"}</DropdownMenuItem>
         {asset.content_html && !pending && <DropdownMenuItem onClick={() => { if (downloadFile(asset.content_html!, `${name}.html`, "text/html;charset=utf-8")) recordBetaExport(executionId, asset.id, "download_html"); }}>HTML (.html)</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>

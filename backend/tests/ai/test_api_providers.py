@@ -156,10 +156,12 @@ def test_anthropic_usage_keeps_the_two_cache_fields_apart():
             output_tokens=50,
             cache_creation_input_tokens=9_000,
             cache_read_input_tokens=70_000,
+            server_tool_use=_Usage(web_search_requests=3),
         )
     )
     assert usage.billable_input_tokens == 79_100
     assert usage.total_tokens == 79_150
+    assert usage.web_search_calls == 3
 
 
 def test_openai_cached_tokens_are_moved_across_not_added():

@@ -274,6 +274,56 @@ async def test_finish_replay_does_not_duplicate_assets_or_model_calls(session, p
 
 
 @pytest.mark.asyncio
+async def test_single_email_finalizes_from_saved_trace_and_recovers_without_rewriting(session, provider):
+    from app.marketing.intelligence import AudienceResolution, CampaignIntelligenceTrace
+    from app.marketing.intent import CampaignIntent
+    from app.orchestration.workflow_dispatch import recover
+    from tests.marketing.conftest import campaign_brief
+
+    campaign = _campaign(session)
+    campaign.request = "Write exactly one acquisition email introducing our product."
+    campaign.intent = CampaignIntent(objective="acquisition", own_offer_acquisition=True).model_dump(mode="json")
+    campaign.cta_url = "https://example.com"
+    session.add(campaign)
+    session.commit()
+    provider.set_default("strategist", campaign_brief(1))
+    provider.set_default("buyer_reader", '{"route":"brief","field":"body","finding":"I want a demonstration.",'
+                                          '"suggestion":"Consider finding documented buyer proof."}')
+    execution = CampaignOrchestrator(session, provider).create_execution(campaign)
+    await stepped_runner.plan(session, execution.id, provider)
+    state = session.exec(select(CampaignRunState)).one()
+    session.refresh(campaign)
+    state.request_snapshot = campaign.model_dump(mode="json")
+    trace = CampaignIntelligenceTrace(selected_audience="Founders", audience_resolution_status=AudienceResolution.MISSING)
+    state.intelligence = trace.model_dump(mode="json")
+    session.add(state)
+    session.commit()
+    await stepped_runner.craft(session, execution.id, provider)
+    recover(session, execution.id)
+    session.refresh(state)
+    session.refresh(execution)
+    assert (execution.status, state.total_positions, state.next_position, bool(state.context_snapshot),
+            bool(state.brief), bool(state.request_snapshot), state.inflight_step, state.cancel_requested) == (
+                ExecutionStatus.COMPLETED, 1, 2, True, True, True, None, False,
+            )
+    draft = session.exec(select(GeneratedAsset)).one()
+    assert draft.asset_metadata["sequence_review_pending"]
+    calls = len(provider.requests)
+    cost = execution.estimated_cost_usd
+    final = stepped_runner.finalize_saved_email(session, execution.id, provider)
+    session.refresh(draft)
+    assert draft.asset_metadata["sequence_review_pending"] is False
+    assert draft.asset_metadata["semantic_review"]["approved"]
+    assert final.result["intelligence"] == trace.model_dump(mode="json")
+    assert final.delivery_status in {"ready", "ready_with_suggestions"}
+    assert final.estimated_cost_usd == pytest.approx(cost, abs=0.0001)
+    assert len(provider.requests) == calls
+    stepped_runner.finalize_saved_email(session, execution.id, provider)
+    assert [asset.id for asset in session.exec(select(GeneratedAsset)).all()] == [draft.id]
+    assert len(provider.requests) == calls
+
+
+@pytest.mark.asyncio
 async def test_finish_after_failed_step_keeps_output_without_further_spend(session, provider):
     execution = CampaignOrchestrator(session, provider).create_execution(_campaign(session))
     await stepped_runner.plan(session, execution.id, provider)

@@ -42,6 +42,10 @@ Choose `route="brief"` when the argument, audience fit or proof would need to
 change. Describe the decision for the sender to revisit. Do not supply new facts
 or ask to retarget a concrete audience just because some recipients may differ.
 
+For `keep`, `reframe`, and `brief`, return `field: null`. Only `copy` may name
+one editable field. A brief-level finding is guidance for the sender, not a
+request to change the email automatically.
+
 {% if original %}
 This is a comparison after one targeted revision.
 Original email: {{ original | tojson }}

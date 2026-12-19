@@ -207,6 +207,7 @@ async def prepare_first_campaign(
     selected_audience = ""
     resume_from = None
     review_offer_first = data.review_offer_first
+    explore_audiences = data.explore_audiences
     if data.resume_preparation:
         if current is None:
             raise HTTPException(409, "There is no saved preparation to resume. Start with your saved brand sources.")
@@ -216,6 +217,7 @@ async def prepare_first_campaign(
         sender_name = current.sender_name
         offer_focus = current.offer_focus
         selected_audience = current.selected_audience
+        explore_audiences = current.explore_audiences
         confirmed_offer = current.approved_offer or None
         review_offer_first = current.review_offer_first
         if "offer_page_url" not in data.model_fields_set:
@@ -231,7 +233,7 @@ async def prepare_first_campaign(
         offer_page_url = current.offer_page_url
         confirmed_offer = None if data.revisit_offer else current.approved_offer
         review_offer_first = True
-        if not data.revisit_offer:
+        if not data.revisit_offer and not data.explore_audiences:
             selected_audience = _first_campaign_audience_name(MarketService(session), brand_id, audience_review, data)
         if current.calls or current.continuation_charged:
             resume_from = data.confirmed_audience_review
@@ -271,6 +273,7 @@ async def prepare_first_campaign(
             review_offer_first=review_offer_first, confirmed_offer=confirmed_offer,
             offer_focus=offer_focus, resume_from=resume_from,
             selected_audience=selected_audience,
+            **({"explore_audiences": True} if explore_audiences else {}),
         )
     except MarketError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc

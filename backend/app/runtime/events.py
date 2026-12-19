@@ -63,6 +63,7 @@ class ModelCallFinished(Event):
     cache_creation_input_tokens: int = 0
     cache_read_input_tokens: int = 0
     cost_usd: float = 0.0
+    web_search_calls: int = 0
 
     @property
     def billable_input_tokens(self) -> int:

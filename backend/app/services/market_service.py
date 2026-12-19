@@ -183,6 +183,7 @@ class JobStatus:
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cost_usd: float = 0.0
+    web_search_calls: int = 0
     campaign_id: UUID | None = None
     audience: str = ""
     objective: str = ""
@@ -197,6 +198,7 @@ class JobStatus:
     sender_name: str = ""
     audience_review: FirstCampaignAudienceReview | None = None
     selected_audience: str = ""
+    explore_audiences: bool = False
     approved_offer: str = ""
     continuation_charged: bool = False
     offer_page_url: str | None = None
@@ -219,6 +221,7 @@ class JobStatus:
         self.output_tokens += call.output_tokens
         self.cache_read_tokens += call.cache_read_input_tokens
         self.cost_usd += call.cost_usd
+        self.web_search_calls += call.web_search_calls
         label = spec.label if (spec := ROLE_CATALOG.get(call.role)) else call.role
         if get_settings().credit_billing_enabled:
             self.log.append(f"{label} · step completed")
@@ -667,6 +670,7 @@ class MarketService:
         offer_page_url: str | None = None, sender_name: str = "",
         *, review_offer_first: bool = False, confirmed_offer: str | None = None,
         offer_focus: str = "", resume_from: str | None = None, selected_audience: str = "",
+        explore_audiences: bool = False,
     ) -> JobStatus:
         from app.orchestration import background_jobs
         from app.runtime.work_limits import Reservation, current_work
@@ -681,6 +685,7 @@ class MarketService:
                            objective=objective, review_offer_first=review_offer_first,
                            offer_focus=offer_focus, sender_name=sender_name,
                            selected_audience=selected_audience, approved_offer=confirmed_offer or "",
+                           explore_audiences=explore_audiences,
                            continuation_charged=resume_from is not None, offer_page_url=offer_page_url)
         status.say("Preparing your first campaign")
         # The distributed worker already persists its own BackgroundJob.
@@ -690,6 +695,7 @@ class MarketService:
         work = prepare_first_campaign(
             brand.id, provider, engine, status, objective, offer_page_url, sender_name,
             confirmed_offer=confirmed_offer,
+            explore_audiences=explore_audiences,
         )
         _spawn(background_jobs.track_local_preparation(engine, local_id, status, work) if local_id else work)
         return status

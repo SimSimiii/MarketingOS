@@ -32,13 +32,18 @@ def record(session: Session, user_id: UUID, execution_id: UUID, data: BetaExport
         query = query.where(GeneratedAsset.id == data.asset_id)
     if data.method in {"download_html", "copy_html"}:
         query = query.where(GeneratedAsset.content_html.is_not(None))
-    if session.exec(query.limit(1)).first() is None:
+    assets = session.exec(query).all()
+    if not assets:
         raise InvalidExportError("Email not found.")
+    pending = any((asset.asset_metadata or {}).get("sequence_review_pending") for asset in assets)
+    if pending and data.method in {"download_html", "copy_html"}:
+        raise InvalidExportError("HTML export is available once the email review is complete.")
     # One UUID per successful browser action; a retry must not inflate counts.
     if session.get(BetaExport, data.event_id) is not None:
         return
     session.add(BetaExport(id=data.event_id, user_id=user_id, execution_id=execution_id,
-                           asset_id=data.asset_id, method=data.method))
+                           asset_id=data.asset_id, method=data.method,
+                           review_pending=pending or execution.delivery_status not in {"ready", "ready_with_suggestions"}))
     try:
         session.commit()
     except IntegrityError:

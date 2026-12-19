@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { NewCampaignDialog } from "@/app/campaigns/new-campaign-dialog";
 import { BrandReportDialog } from "@/components/brand-report-dialog";
+import { Disclosure } from "@/components/disclosure";
 import { positioningSentence } from "./market/positioning-map";
 import { ArrowRight, BookOpen, Compass, Files, Mail, Megaphone, Users } from "lucide-react";
 
@@ -55,6 +56,7 @@ export function BrandOverviewView() {
   const ours = campaigns.filter((campaign) => campaign.brand_id === brandId);
   const rivals = market?.rivals.filter((rival) => !rival.muted) ?? [];
   const product = brand.product_offer;
+  const guidedFirstCampaign = !product && (ours.length === 0 || (ours.length === 1 && job?.review_offer_first));
   const firstCampaign = (product || ours.length === 0 || job?.kind === "first_campaign") && (
     <FirstCampaignCard key={`first-campaign:${brandId}`} brandId={brandId}
       productUrl={product?.url}
@@ -62,23 +64,28 @@ export function BrandOverviewView() {
       defaults={defaults}
       initialJob={job?.kind === "first_campaign" ? job : null} />
   );
+  const otherTools = <div className="space-y-4">
+    {!product && <Card>
+      <CardHeader><CardTitle>{guidedFirstCampaign ? "Create a campaign manually" : "Promote this offer"}</CardTitle></CardHeader>
+      <CardContent>
+        <NewCampaignDialog defaultBrandId={brandId} trigger={<Button variant={guidedFirstCampaign ? "outline" : "default"}>{guidedFirstCampaign ? "Create an acquisition email manually" : "Create an acquisition email"}</Button>} />
+      </CardContent>
+    </Card>}
+    {!product && <ProductOffersCard brandId={brandId} />}
+    {defaults && <BrandCampaignDefaults key={brandId} brandId={brandId} defaults={defaults} />}
+    {base !== null && <DraftReviewCard key={`draft-review:${brandId}`} brandId={brandId} initialJob={review} />}
+  </div>;
 
   return (
     <div className="space-y-6">
-      <BrandSectionHeader title="Overview" description={product ? "Review the evidence, buyers and alternatives for this product." : "Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns."} actions={<BrandReportDialog brandId={brandId} />} />
+      <BrandSectionHeader title={guidedFirstCampaign ? "Your first acquisition email" : "Overview"}
+        description={product ? "Review the evidence, buyers and alternatives for this product." : guidedFirstCampaign
+          ? "Continue the guided campaign below. Your sources and completed research stay saved here."
+          : "Your brand at a glance. Build your knowledge, understand your buyers and turn it into campaigns."} actions={<BrandReportDialog brandId={brandId} />} />
       {!product && firstCampaign}
-      {!product && <Card>
-        <CardHeader><CardTitle>Promote this offer</CardTitle></CardHeader>
-        <CardContent>
-          <NewCampaignDialog defaultBrandId={brandId}
-            trigger={<Button>Create an acquisition email</Button>} />
-        </CardContent>
-      </Card>}
-      {!product && <ProductOffersCard brandId={brandId} />}
       {product && <ProductProfile product={product} base={base} sourceReview={sourceReview} />}
       {product && firstCampaign}
-      {defaults && <BrandCampaignDefaults key={brandId} brandId={brandId} defaults={defaults} />}
-      {base !== null && <DraftReviewCard key={`draft-review:${brandId}`} brandId={brandId} initialJob={review} />}
+      {guidedFirstCampaign ? <Disclosure title="Other brand tools" summary="Product offers, campaign defaults, manual campaigns and existing email review.">{otherTools}</Disclosure> : otherTools}
       <div className="rise-stagger grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         {[
           { label: "Sources", value: documents.length, href: `/brands/${brandId}/knowledge`, hint: "Manage your material", icon: Files },

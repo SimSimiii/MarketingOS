@@ -239,6 +239,7 @@ def _usage(usage: Any) -> AIUsage:
         output_tokens=getattr(usage, "output_tokens", 0) or 0,
         cache_creation_input_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
         cache_read_input_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
+        web_search_calls=getattr(getattr(usage, "server_tool_use", None), "web_search_requests", 0) or 0,
     )
 
 

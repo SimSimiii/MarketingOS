@@ -268,6 +268,15 @@ MODEL_COST_PER_1K_TOKENS: dict[str, tuple[float, float]] = {
 _CACHE_WRITE_MULTIPLIER = 1.25
 _CACHE_READ_MULTIPLIER = 0.10
 
+# Actual standard API rates for resolved Claude IDs, USD per 1K tokens.
+# Keep the tier/alias table above as a conservative forecasting bound.
+_CLAUDE_API_RATES = {
+    "claude-sonnet-5": (0.002, 0.010, 0.10),
+    "claude-opus-5": (0.005, 0.025, 0.10),
+    "claude-fable-5-1": (0.010, 0.050, 0.025),
+}
+_WEB_SEARCH_USD = 0.01
+
 
 def usage_cost_usd(model: str, usage: AIUsage) -> float:
     """What one call cost, preferring the provider's own accounting.
@@ -301,9 +310,12 @@ def usage_cost_usd(model: str, usage: AIUsage) -> float:
         if usage.billable_input_tokens <= 272_000:
             input_rate /= 2
             output_rate /= 1.5
+    if model in _CLAUDE_API_RATES:
+        input_rate, output_rate, cache_read_multiplier = _CLAUDE_API_RATES[model]
     return (
         (usage.input_tokens / 1000) * input_rate
         + (usage.cache_creation_input_tokens / 1000) * input_rate * _CACHE_WRITE_MULTIPLIER
         + (usage.cache_read_input_tokens / 1000) * input_rate * cache_read_multiplier
         + (usage.output_tokens / 1000) * output_rate
+        + usage.web_search_calls * _WEB_SEARCH_USD
     )

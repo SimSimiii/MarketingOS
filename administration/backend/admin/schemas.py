@@ -259,6 +259,9 @@ class BetaTesterProgress(BaseModel):
     downloads: int
     copies: int
     first_export_at: UtcDatetime | None
+    draft_exports: int = 0
+    unknown_exports: int = 0
+    first_ready_export_at: UtcDatetime | None = None
     feedback: BetaFeedbackRead | None
     second_campaign_at: UtcDatetime | None
     second_campaign_state: str

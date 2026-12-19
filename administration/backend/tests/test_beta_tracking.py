@@ -53,8 +53,10 @@ def test_beta_tracking_uses_real_milestones_and_counts_distinct_campaigns(client
     session.add(asset)
     session.flush()
     session.add_all([
-        BetaExport(id=uuid4(), user_id=user.id, execution_id=first.id, asset_id=asset.id, method="download_text", created_at=accepted + timedelta(minutes=32)),
-        BetaExport(id=uuid4(), user_id=user.id, execution_id=first.id, asset_id=asset.id, method="copy_body", created_at=accepted + timedelta(minutes=33)),
+        BetaExport(id=uuid4(), user_id=user.id, execution_id=first.id, asset_id=asset.id, method="download_text",
+                   review_pending=True, created_at=accepted + timedelta(minutes=32)),
+        BetaExport(id=uuid4(), user_id=user.id, execution_id=first.id, asset_id=asset.id, method="copy_body",
+                   review_pending=False, created_at=accepted + timedelta(minutes=33)),
         BetaFeedback(user_id=user.id, execution_id=first.id, asset_id=asset.id, email_version="b" * 64,
                      usability="needs_changes", paid_interest="maybe", improvement="Clearer opening", submitted_at=accepted + timedelta(minutes=34)),
         EmailRevision(asset_id=asset.id, campaign_execution_id=first.id, instruction="Tighten", state="accepted", input_tokens=12, output_tokens=8),
@@ -75,6 +77,8 @@ def test_beta_tracking_uses_real_milestones_and_counts_distinct_campaigns(client
     assert row["access"] == "active"
     assert row["preparation_state"] == "brief_ready" and row["first_email_state"] == "ready"
     assert row["downloads"] == 1 and row["copies"] == 1
+    assert row["draft_exports"] == 1 and row["unknown_exports"] == 0
+    assert row["first_ready_export_at"] > row["first_export_at"]
     assert row["feedback"]["paid_interest"] == "maybe"
     assert row["second_campaign_at"] is None  # a failed attempt and a restart of the same campaign do not count
     assert row["activation_seconds"] == 600
